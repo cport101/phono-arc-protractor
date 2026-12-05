@@ -4,7 +4,7 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
 
 ![Example protractor sheet](examples/preview.png)
 
-> The example sheet in `examples/` uses a placeholder P2S of 222 mm. **Do not align your arm with it.** Generate a sheet for your own arm.
+> The example sheet in `examples/` uses a placeholder P2S of 222 mm and is watermarked **DO NOT USE: EXAMPLE ONLY**. Do not align your arm with it. Generate a sheet for your own arm.
 
 ---
 
@@ -172,6 +172,7 @@ Tracking error  :
 | `--measured-y` | `100` | Measured length of the vertical 100 mm ruler on a test print |
 | `--grid-half` | `16` | Half-size of each null-point grid, mm |
 | `--title` | | Free text printed on the sheet (for example arm and cartridge) |
+| `--watermark` | | Diagonal watermark text, for example `"DO NOT USE: EXAMPLE ONLY"` (used for the demo sheet in `examples/`) |
 | `--format` | `pdf` | `pdf` or `svg` |
 | `-o`, `--output` | auto | Output file name |
 

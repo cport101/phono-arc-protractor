@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1] - 2026-12-05
+
+### Added
+- `--watermark` option: prints large diagonal watermark text across the sheet.
+
+### Changed
+- The example sheet and README preview image in `examples/` are now watermarked "DO NOT USE: EXAMPLE ONLY".
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

@@ -64,7 +64,7 @@ Examples
   python arc_protractor.py --p2s 222 --measured-x 99.4 --measured-y 100.3
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 import argparse
 import math
@@ -445,6 +445,19 @@ def build(args):
 
     out = args.output or (f"arc_protractor_{args.alignment}_{std.lower()}_"
                           f"P2S{d:g}mm_{args.paper}.{args.format}")
+    # Optional diagonal watermark (e.g. for example/demo sheets)
+    if args.watermark:
+        W, H = pw * kx, ph * ky
+        ang = math.degrees(math.atan2(ph, pw))  # true diagonal on paper
+        diag = math.hypot(W, H)
+        px, py = -H / diag, W / diag  # unit vector perpendicular to diagonal
+        for off, size in ((0.0, 40), (-80.0, 21), (80.0, 21)):
+            ax.text(W / 2 + px * off, H / 2 + py * off, args.watermark,
+                    fontsize=size,
+                    color="#d62728", alpha=0.28, weight="bold",
+                    rotation=ang, rotation_mode="anchor", ha="center",
+                    va="center", zorder=50)
+
     fig.savefig(out, format=args.format)
     plt.close(fig)
     print(f"\nWrote {out}  ({args.paper}, print at 100%)")
@@ -479,6 +492,8 @@ def main(argv=None):
     ap.add_argument("--grid-half", type=int, default=16,
                     help="half-size of null-point grids, mm (even number)")
     ap.add_argument("--title", default="", help="free text, e.g. arm/cartridge")
+    ap.add_argument("--watermark", default="",
+                    help='diagonal watermark text, e.g. "DO NOT USE: EXAMPLE ONLY"')
     ap.add_argument("--format", default="pdf", choices=["pdf", "svg"])
     ap.add_argument("-o", "--output", help="output file name")
     args = ap.parse_args(argv)
