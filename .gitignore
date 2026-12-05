@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.venv/
+/arc_protractor_*.pdf
+/arc_protractor_*.svg
