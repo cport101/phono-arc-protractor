@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0] - 2026-12-05
+
+### Added
+- Pseudo-code summary of the program flow, the coordinate conventions and the geometry in the script header.
+- `--self-test`: checks the solvers against published null points and the geometry against its own identities.
+- `--version`.
+- Input checking with clear error messages: P2S range, `--nulls` only with `custom`, `--ri` < `--ro`, calibration range, impossible geometry.
+- README section "For developers: how the code is organised".
+
+### Changed
+- Code restructured into small, documented functions with type hints, data classes and named constants. The printed sheet and the terminal report are unchanged (checked pixel for pixel against v1.1.2).
+- `main()` now returns an exit code.
+
 ## [1.1.2] - 2026-12-05
 
 ### Added

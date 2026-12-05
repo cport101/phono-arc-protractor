@@ -20,29 +20,80 @@
 """
 arc_protractor.py - generate a printable, true-scale phono ARC protractor (PDF/SVG).
 
+Overview
+--------
+Given a tonearm's pivot-to-spindle distance (P2S) and a chosen alignment, this
+program solves the arm geometry exactly and draws an arc protractor at 1:1
+scale. It also prints checks on the sheet so you can confirm the scale.
+
+  If P2S is not on your arm's spec sheet:  P2S = effective length - overhang
+
+Program flow (pseudo-code)
+--------------------------
+    main(argv):
+        args  <- parse_args(argv)                 # command line -> settings
+        validate(args)                            # reject impossible input
+        if args.self_test: run_self_test(); exit
+
+        ri, ro       <- groove radii              # IEC / DIN / --ri --ro
+        name, n1, n2 <- solve_nulls(alignment, ri, ro)
+                          lofgren-a : closed form (equal peak distortion)
+                          lofgren-b : min RMS distortion, Löfgren A offset kept
+                          stevenson : n1 = ri ; bisection for n2
+                          custom    : user's --nulls
+        geo          <- solve_arm(P2S, n1, n2)    # exact L, overhang, offset
+        table        <- tracking errors at ri, n1, mid, n2, ro
+        print_report(name, geo, table)            # terminal summary
+
+        sheet <- new page (paper size in mm; x/y pre-scaled by printer calibration)
+        spindle placed at fixed sheet position; pivot points "up" the sheet
+        draw:
+            spindle hole + crosshair + label
+            pivot-spindle axis + 3-line OVERHANG gauge (overhang and +/-1 mm)
+            arrow toward pivot
+            dotted groove-radius reference arcs (inner / outer groove)
+            stylus arc  (radius L about pivot, ri-5 .. ro+5)
+            dashed arc extension  (inner groove -> axis crossing at overhang)
+            IG / OG ticks on the arc
+            alignment grid + crosshair at each null point
+            header (alignment, standard, arm hand, geometry numbers)
+            caliper-check distances + tracking-error table
+            100 mm horizontal and vertical rulers, ID-1 card outline
+            instructions, optional watermark
+        save PDF/SVG at exact page size
+
 Geometry
 --------
-Null points come from the classic Löfgren/Baerwald/Stevenson analysis (the
-standard "approximate" theory every published protractor uses; the null
-points depend only on the inner/outer groove radii, not on arm length):
+Null points come from the classic Löfgren/Baerwald/Stevenson analysis, the
+standard "approximate" theory used by every published protractor. In it the
+weighted tracking distortion is proportional to
+
+    f(r) = 1 - (n1 + n2)/r + n1*n2/r^2
+
+so the null points depend only on the inner/outer groove radii, not on arm
+length:
 
   * lofgren-a  (a.k.a. Baerwald) - equal peak distortion at inner groove,
-                outer groove and between the nulls
-  * lofgren-b  - lowest RMS (average) distortion over the groove range
+               outer groove and between the nulls
+  * lofgren-b  - lowest RMS (average) distortion over the groove range, with
+               the linear offset kept at the Löfgren A value (Löfgren's method)
   * stevenson  - inner null placed at the innermost groove; lowest distortion
-                at the end of the side
+               at the end of the side
   * custom     - your own null points via --nulls N1 N2
 
-Given the pivot-to-spindle distance D (P2S) and nulls n1, n2, the arm
-geometry is solved EXACTLY:
+Given P2S = D and nulls n1, n2, the arm geometry is solved EXACTLY:
 
     effective length  L        = sqrt(D^2 + n1*n2)
     overhang          L - D
     offset angle      beta     = asin((n1 + n2) / (2 L))
     tracking error at radius r = asin((r^2 + n1*n2) / (2 r L)) - beta
 
-The protractor drawn is an arc protractor: the stylus path (an arc of radius L
-around the pivot) plus tangent/radial alignment grids at both null points.
+Coordinate system (all lengths in mm)
+-------------------------------------
+"Geometry" coordinates: spindle at (0, 0), arm pivot at (0, +D). Stylus
+positions have x > 0 for a right-hand arm and x < 0 for a left-hand arm.
+"Sheet" coordinates: origin at the page's lower-left corner. Sheet.to_sheet()
+converts from geometry coordinates to sheet coordinates.
 
 Printing accuracy
 -----------------
@@ -50,8 +101,7 @@ Printing accuracy
   Print at 100% / "Actual size" - never "Fit to page".
 * The sheet carries horizontal AND vertical 100 mm rulers (printers can scale
   the two axes differently), an ISO ID-1 card outline (85.60 x 53.98 mm - any
-  credit/bank card fits it exactly), and caliper-checkable distances
-  (spindle -> null points, null -> null).
+  credit/bank card fits it exactly), and caliper-checkable distances.
 * If a test print is off, measure the two 100 mm bars and re-run with
   --measured-x / --measured-y; the script pre-compensates the next print.
 
@@ -62,81 +112,203 @@ Examples
   python arc_protractor.py --p2s 222 --alignment lofgren-b --standard din
   python arc_protractor.py --p2s 222 --alignment custom --nulls 66.0 120.9
   python arc_protractor.py --p2s 222 --measured-x 99.4 --measured-y 100.3
+  python arc_protractor.py --self-test
 """
 
-__version__ = "1.1.2"
+from __future__ import annotations
+
+__version__ = "1.2.0"
 
 import argparse
 import math
 import sys
+from dataclasses import dataclass
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import matplotlib
 
-matplotlib.use("Agg")
+matplotlib.use("Agg")  # file output only; no screen/GUI backend needed
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.patches import Circle, FancyArrowPatch, Rectangle  # noqa: E402
 
+Point = Tuple[float, float]
+
+# ----------------------------------------------------------------------------
+# Constants
+# ----------------------------------------------------------------------------
 MM_PER_INCH = 25.4
 
+#: Groove-radius standards: name -> (inner groove radius, outer groove radius), mm
 GROOVE_STANDARDS = {
-    # name: (inner groove radius, outer groove radius) in mm
     "iec": (60.325, 146.05),
     "din": (57.5, 146.05),
 }
 
-PAPER = {  # width, height in mm (portrait)
+#: Paper sizes: name -> (width, height) in mm, portrait
+PAPER = {
     "letter": (215.9, 279.4),
     "a4": (210.0, 297.0),
 }
 
-SPINDLE_DIA = 7.24  # nominal 12" LP spindle, mm
+ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-b", "stevenson", "custom")
+
+SPINDLE_DIA = 7.24  # nominal 12" LP spindle diameter, mm
+ID1_CARD = (85.60, 53.98)  # ISO/IEC 7810 ID-1 card (bank card), mm
+
+# Line widths (points) and ink colours
+THIN, MED, BOLD = 0.25, 0.5, 0.9
+INK = "black"
+GRID_INK = "0.45"  # mid grey for grid lines
+WATERMARK_INK = "#d62728"
+
+# Layout (sheet mm). The spindle sits SPINDLE_X_OFFSET left (right-hand arm)
+# or right (left-hand arm) of the page centre, at height SPINDLE_Y.
+SPINDLE_X_OFFSET = 75.0
+SPINDLE_Y = 150.0
+MARGIN_X = 12.0
+TABLE_Y = 112.0  # top line of the caliper-check / tracking-error tables
+RIGHT_COLUMN_X = 112.0
+LINE_STEP = 4.5  # line spacing in the tables, mm
+
+ARC_STEPS = 400  # segments used to draw the stylus arc
+EXT_STEPS = 200  # segments used to draw the dashed arc extension
+ARC_MARGIN = 5.0  # arc drawn this far beyond inner/outer groove, mm
+GAUGE_HALF = 10.0  # half-length of overhang-gauge lines, mm
+
+
+# ----------------------------------------------------------------------------
+# Data structures
+# ----------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Alignment:
+    """A solved alignment: its display name and its two null radii (mm)."""
+
+    name: str
+    n1: float
+    n2: float
+
+
+@dataclass(frozen=True)
+class ArmGeometry:
+    """Exact arm geometry for a given P2S and pair of null points.
+
+    Attributes:
+        p2s: pivot-to-spindle distance D, mm.
+        effective_length: pivot-to-stylus distance L, mm.
+        overhang: L - D, mm.
+        offset: offset angle beta, radians.
+    """
+
+    p2s: float
+    effective_length: float
+    overhang: float
+    offset: float
+
+    @property
+    def offset_deg(self) -> float:
+        """Offset angle in degrees."""
+        return math.degrees(self.offset)
+
+
+@dataclass(frozen=True)
+class ErrorRow:
+    """One row of the tracking-error table."""
+
+    label: str
+    radius: float  # groove radius, mm
+    error_deg: float  # tracking error, degrees
+    weighted: float  # error / radius, degrees per cm (distortion proxy)
 
 
 # ----------------------------------------------------------------------------
 # Null-point solvers (Löfgren approximation: distortion ~ 1 - S/r + P/r^2,
 # with S = n1 + n2 and P = n1 * n2)
 # ----------------------------------------------------------------------------
-def _f(r, n1, n2):
-    """Normalised (signed) tracking-distortion shape at radius r."""
+def distortion_shape(r: float, n1: float, n2: float) -> float:
+    """Return the normalised, signed tracking-distortion shape f(r).
+
+    f(r) = 1 - (n1 + n2)/r + n1*n2/r^2. It is zero at both null points and
+    proportional to weighted tracking error (error / radius).
+    """
     return 1.0 - (n1 + n2) / r + (n1 * n2) / (r * r)
 
 
-def nulls_lofgren_a(ri, ro):
-    """Löfgren A / Baerwald: equal peak distortion at ri, ro and mid-span."""
+def nulls_lofgren_a(ri: float, ro: float) -> Tuple[float, float]:
+    """Löfgren A / Baerwald null points.
+
+    Equal peak distortion at the inner groove, the outer groove and the
+    maximum between the nulls. Closed form:
+        n1,2 = 2*ri*ro / ((ro + ri) +/- (ro - ri)/sqrt(2))
+
+    Args:
+        ri: inner groove radius, mm.
+        ro: outer groove radius, mm.
+
+    Returns:
+        (n1, n2) with n1 < n2, mm.
+    """
     k = (ro - ri) / math.sqrt(2.0)
     n1 = 2.0 * ri * ro / ((ro + ri) + k)
     n2 = 2.0 * ri * ro / ((ro + ri) - k)
     return n1, n2
 
 
-def nulls_lofgren_b(ri, ro):
-    """Löfgren B: minimum RMS distortion over [ri, ro], with the linear offset
-    (L*sin(beta) = (n1+n2)/2) held at its Löfgren A value, as in Löfgren's
-    original method. Reproduces the published 70.28/116.60 (IEC) and
-    67.41/114.86 (DIN) null points."""
-    def I(k):  # integral of r^-k dr from ri to ro
+def nulls_lofgren_b(ri: float, ro: float) -> Tuple[float, float]:
+    """Löfgren B null points (minimum RMS distortion).
+
+    Following Löfgren's original method, the linear offset (L*sin(beta), which
+    equals (n1 + n2)/2) is kept at its Löfgren A value, i.e. S = n1 + n2 is
+    fixed. P = n1*n2 is then chosen to minimise the integral of f(r)^2 over
+    [ri, ro]. Setting d/dP = 0 gives P = (S*I3 - I2) / I4, where
+    Ik = integral of r^-k dr from ri to ro. n1, n2 are the roots of
+    x^2 - S*x + P = 0.
+
+    Reproduces the published 70.28/116.60 (IEC) and 67.41/114.86 (DIN) values.
+
+    Args:
+        ri: inner groove radius, mm.
+        ro: outer groove radius, mm.
+
+    Returns:
+        (n1, n2) with n1 < n2, mm.
+    """
+    def integral_r_pow_neg(k: int) -> float:
+        """Integral of r^-k dr from ri to ro (k >= 2)."""
         return (ri ** (1 - k) - ro ** (1 - k)) / (k - 1)
 
     a1, a2 = nulls_lofgren_a(ri, ro)
     s = a1 + a2
-    # d/dP of integral (1 - s/r + P/r^2)^2 dr = 0  ->  P = (s*I3 - I2) / I4
-    p = (s * I(3) - I(2)) / I(4)
+    p = ((s * integral_r_pow_neg(3) - integral_r_pow_neg(2))
+         / integral_r_pow_neg(4))
     disc = math.sqrt(s * s - 4.0 * p)
     return (s - disc) / 2.0, (s + disc) / 2.0
 
 
-def nulls_stevenson(ri, ro):
-    """Stevenson: inner null at the innermost groove; outer null chosen so the
-    distortion peak between the nulls equals the distortion at the outer groove."""
+def nulls_stevenson(ri: float, ro: float) -> Tuple[float, float]:
+    """Stevenson null points.
+
+    The inner null is placed at the innermost groove (n1 = ri). The outer null
+    n2 is found by bisection so that |f(ro)| equals the peak |f| between the
+    nulls. That peak lies at r = 2P/S, where f = 1 - S^2/(4P).
+
+    Args:
+        ri: inner groove radius, mm.
+        ro: outer groove radius, mm.
+
+    Returns:
+        (n1, n2) with n1 = ri, mm.
+    """
     n1 = ri
 
-    def mismatch(n2):
+    def mismatch(n2: float) -> float:
+        """Outer-groove distortion minus mid-span peak, for a trial n2."""
         s, p = n1 + n2, n1 * n2
-        peak = abs(1.0 - s * s / (4.0 * p))  # value at r = 2P/S
-        return abs(_f(ro, n1, n2)) - peak
+        peak = abs(1.0 - s * s / (4.0 * p))
+        return abs(distortion_shape(ro, n1, n2)) - peak
 
     lo, hi = n1 + 1e-6, ro
-    for _ in range(200):
+    for _ in range(200):  # 200 halvings: far beyond float precision
         mid = 0.5 * (lo + hi)
         if mismatch(lo) * mismatch(mid) <= 0:
             hi = mid
@@ -145,291 +317,436 @@ def nulls_stevenson(ri, ro):
     return n1, 0.5 * (lo + hi)
 
 
+def solve_nulls(alignment: str, ri: float, ro: float,
+                custom: Optional[Sequence[float]] = None,
+                label: str = "") -> Alignment:
+    """Return the named null points for the chosen alignment.
+
+    Args:
+        alignment: one of ALIGNMENTS ("baerwald" is an alias of "lofgren-a").
+        ri, ro: inner and outer groove radii, mm.
+        custom: (n1, n2) for alignment "custom".
+        label: optional display name for a custom alignment.
+
+    Raises:
+        ValueError: unknown alignment, or "custom" without null points.
+    """
+    if alignment in ("lofgren-a", "baerwald"):
+        return Alignment("Löfgren A (Baerwald)", *nulls_lofgren_a(ri, ro))
+    if alignment == "lofgren-b":
+        return Alignment("Löfgren B", *nulls_lofgren_b(ri, ro))
+    if alignment == "stevenson":
+        return Alignment("Stevenson", *nulls_stevenson(ri, ro))
+    if alignment == "custom":
+        if not custom:
+            raise ValueError("--alignment custom requires --nulls N1 N2")
+        n1, n2 = sorted(custom)
+        return Alignment(f"Custom ({label})" if label else "Custom", n1, n2)
+    raise ValueError(f"unknown alignment: {alignment!r}")
+
+
 # ----------------------------------------------------------------------------
 # Exact arm geometry
 # ----------------------------------------------------------------------------
-def arm_geometry(d, n1, n2):
+def arm_geometry(d: float, n1: float, n2: float) -> Tuple[float, float, float]:
+    """Solve the arm exactly from P2S and the two null points.
+
+    A null means zero tracking error, which happens where
+    sin(beta) = (r^2 + L^2 - D^2) / (2 r L). Requiring this at both r = n1 and
+    r = n2 gives L^2 - D^2 = n1*n2 and sin(beta) = (n1 + n2) / (2L).
+
+    Args:
+        d: pivot-to-spindle distance D, mm.
+        n1, n2: null radii, mm.
+
+    Returns:
+        (effective length L, overhang L - D, offset angle beta in radians).
+
+    Raises:
+        ValueError: if no real geometry exists for these inputs.
+    """
     L = math.sqrt(d * d + n1 * n2)
-    beta = math.asin((n1 + n2) / (2.0 * L))
-    return L, L - d, beta
+    sin_beta = (n1 + n2) / (2.0 * L)
+    if not 0.0 < sin_beta < 1.0:
+        raise ValueError(
+            f"no valid arm geometry for P2S {d} mm with nulls {n1:.2f}/{n2:.2f} "
+            "mm (P2S too short?)")
+    return L, L - d, math.asin(sin_beta)
 
 
-def tracking_error_deg(r, d, L, beta):
+def solve_arm(d: float, n1: float, n2: float) -> ArmGeometry:
+    """arm_geometry(), returned as an ArmGeometry record."""
+    L, overhang, beta = arm_geometry(d, n1, n2)
+    return ArmGeometry(d, L, overhang, beta)
+
+
+def tracking_error_deg(r: float, d: float, L: float, beta: float) -> float:
+    """Tracking error at groove radius r, in degrees (exact).
+
+    The angle at the stylus between the pivot direction and the radius obeys
+    the law of cosines, which gives asin((r^2 + L^2 - D^2) / (2 r L)). The
+    tracking error is that angle minus the offset angle beta.
+    """
     return math.degrees(math.asin((r * r + L * L - d * d) / (2.0 * r * L)) - beta)
 
 
-def stylus_xy(r, d, L, hand=1):
-    """Stylus position (mm) at groove radius r. Spindle at origin, pivot at
-    (0, +d) i.e. 'up' on the sheet = toward the arm pivot. hand=+1 right-hand
-    arm (stylus to the right of the spindle), -1 left-hand."""
+def stylus_xy(r: float, d: float, L: float, hand: int = 1) -> Point:
+    """Stylus position at groove radius r, in geometry coordinates (mm).
+
+    The spindle is at the origin and the pivot at (0, +d), so "up" on the sheet
+    points toward the arm pivot. The stylus lies where the circle of radius r
+    about the spindle meets the circle of radius L about the pivot.
+
+    Args:
+        r: groove radius, mm.
+        d: P2S, mm.
+        L: effective length, mm.
+        hand: +1 for a right-hand arm (stylus right of the spindle), -1 for
+            a left-hand arm.
+    """
     y = (r * r + d * d - L * L) / (2.0 * d)
     x = math.sqrt(max(r * r - y * y, 0.0))
     return hand * x, y
 
 
-# ----------------------------------------------------------------------------
-# Drawing
-# ----------------------------------------------------------------------------
-def build(args):
-    ri, ro = (args.ri, args.ro) if args.ri else GROOVE_STANDARDS[args.standard]
-
-    if args.alignment == "lofgren-a":
-        n1, n2 = nulls_lofgren_a(ri, ro)
-        name = "Löfgren A (Baerwald)"
-    elif args.alignment == "lofgren-b":
-        n1, n2 = nulls_lofgren_b(ri, ro)
-        name = "Löfgren B"
-    elif args.alignment == "stevenson":
-        n1, n2 = nulls_stevenson(ri, ro)
-        name = "Stevenson"
-    else:
-        if not args.nulls:
-            sys.exit("--alignment custom requires --nulls N1 N2")
-        n1, n2 = sorted(args.nulls)
-        name = f"Custom ({args.label})" if args.label else "Custom"
-
-    d = args.p2s
-    L, overhang, beta = arm_geometry(d, n1, n2)
-    hand = -1 if args.left_handed else 1
-
-    # Error table
+def tracking_error_table(geo: ArmGeometry, al: Alignment, ri: float,
+                         ro: float) -> List[ErrorRow]:
+    """Tracking error at the inner groove, both nulls, the peak between them
+    (at the harmonic mean 2*n1*n2/(n1+n2)) and the outer groove."""
+    points = (("Inner groove", ri), ("Null 1", al.n1),
+              ("Between nulls", 2 * al.n1 * al.n2 / (al.n1 + al.n2)),
+              ("Null 2", al.n2), ("Outer groove", ro))
     rows = []
-    for label, r in (("Inner groove", ri), ("Null 1", n1),
-                     ("Between nulls", 2 * n1 * n2 / (n1 + n2)),
-                     ("Null 2", n2), ("Outer groove", ro)):
-        te = tracking_error_deg(r, d, L, beta)
-        rows.append((label, r, te, te / (r / 10.0)))
+    for label, r in points:
+        te = tracking_error_deg(r, geo.p2s, geo.effective_length, geo.offset)
+        rows.append(ErrorRow(label, r, te, te / (r / 10.0)))
+    return rows
 
-    # ---------------- console report ----------------
-    print(f"Alignment       : {name}")
+
+# ----------------------------------------------------------------------------
+# Terminal report
+# ----------------------------------------------------------------------------
+def print_report(al: Alignment, geo: ArmGeometry, ri: float, ro: float,
+                 rows: Sequence[ErrorRow]) -> None:
+    """Print the solved alignment and geometry to the terminal."""
+    print(f"Alignment       : {al.name}")
     print(f"Groove radii    : inner {ri:.3f} mm, outer {ro:.3f} mm")
-    print(f"P2S (mounting)  : {d:.2f} mm")
-    print(f"Null points     : {n1:.2f} mm, {n2:.2f} mm")
-    print(f"Effective length: {L:.2f} mm")
-    print(f"Overhang        : {overhang:.2f} mm")
-    print(f"Offset angle    : {math.degrees(beta):.3f} deg")
+    print(f"P2S (mounting)  : {geo.p2s:.2f} mm")
+    print(f"Null points     : {al.n1:.2f} mm, {al.n2:.2f} mm")
+    print(f"Effective length: {geo.effective_length:.2f} mm")
+    print(f"Overhang        : {geo.overhang:.2f} mm")
+    print(f"Offset angle    : {geo.offset_deg:.3f} deg")
     print("Tracking error  :")
-    for label, r, te, w in rows:
-        print(f"  {label:<14} r={r:7.2f} mm  {te:+6.3f} deg  ({w:+.3f} deg/cm)")
+    for row in rows:
+        print(f"  {row.label:<14} r={row.radius:7.2f} mm  "
+              f"{row.error_deg:+6.3f} deg  ({row.weighted:+.3f} deg/cm)")
 
-    # ---------------- page setup ----------------
-    pw, ph = PAPER[args.paper]
-    kx = args.measured_x / 100.0  # printer's actual scale per axis
-    ky = args.measured_y / 100.0
-    fig = plt.figure(figsize=(pw / MM_PER_INCH, ph / MM_PER_INCH))
-    ax = fig.add_axes([0, 0, 1, 1])
-    # Data units are mm. Showing pw*kx mm of data across the physical width
-    # pre-enlarges by 1/kx, cancelling the printer's error.
-    ax.set_xlim(0, pw * kx)
-    ax.set_ylim(0, ph * ky)
-    ax.set_aspect("auto")
-    ax.axis("off")
 
-    K = "black"
-    THIN, MED, BOLD = 0.25, 0.5, 0.9  # line widths (pt)
+# ----------------------------------------------------------------------------
+# Drawing surface
+# ----------------------------------------------------------------------------
+class Sheet:
+    """A one-page drawing surface with millimetre coordinates.
 
-    def line(p, q, lw=THIN, **kw):
-        ax.plot([p[0], q[0]], [p[1], q[1]], color=kw.pop("color", K), lw=lw,
-                solid_capstyle="butt", **kw)
+    The matplotlib axes fill the whole figure, and the figure is exactly the
+    paper size, so one data unit prints as one millimetre. To correct a
+    printer, the visible data range is set to page size * (measured / 100).
+    That enlarges or shrinks the content by 100 / measured, cancelling the
+    printer's own scale error.
 
-    def text(x, y, s, size=7, **kw):
-        ax.text(x, y, s, fontsize=size, color=K, **kw)
+    Attributes:
+        width, height: visible data extent in mm (page size * calibration).
+        hand: +1 right-hand arm, -1 left-hand arm.
+        sx, sy: spindle centre in sheet coordinates.
+    """
 
-    # Spindle position on the sheet
-    sx = (pw * kx) / 2.0 - hand * 75.0
-    sy = 150.0
-    S = (sx, sy)
+    def __init__(self, paper: str, measured_x: float, measured_y: float,
+                 hand: int) -> None:
+        """Create the page; see the class docstring for the arguments."""
+        pw, ph = PAPER[paper]
+        self.page_w, self.page_h = pw, ph
+        self.width = pw * measured_x / 100.0
+        self.height = ph * measured_y / 100.0
+        self.hand = hand
+        self.fig = plt.figure(figsize=(pw / MM_PER_INCH, ph / MM_PER_INCH))
+        self.ax: Axes = self.fig.add_axes((0, 0, 1, 1))
+        self.ax.set_xlim(0, self.width)
+        self.ax.set_ylim(0, self.height)
+        self.ax.set_aspect("auto")  # x and y are calibrated independently
+        self.ax.axis("off")
+        self.sx = self.width / 2.0 - hand * SPINDLE_X_OFFSET
+        self.sy = SPINDLE_Y
 
-    def P(x, y):  # geometry coords (origin at spindle) -> sheet coords
-        return sx + x, sy + y
+    # -- coordinate helpers -------------------------------------------------
+    def to_sheet(self, x: float, y: float) -> Point:
+        """Convert geometry coordinates (origin at spindle) to sheet coordinates."""
+        return self.sx + x, self.sy + y
 
-    # Spindle hole + crosshair
-    ax.add_patch(Circle(S, SPINDLE_DIA / 2, fill=False, lw=MED, ec=K))
-    line((sx - 8, sy), (sx + 8, sy))
-    line((sx, sy - 8), (sx, sy + 8))
-    text(sx + 5 * hand, sy + 3, f"spindle Ø{SPINDLE_DIA:.2f} mm — cut out",
-         size=5.5, ha="left" if hand > 0 else "right", va="bottom")
+    @property
+    def side_ha(self) -> str:
+        """Horizontal alignment for text placed on the stylus side."""
+        return "left" if self.hand > 0 else "right"
 
-    # Pivot-spindle axis continued past the spindle (away from the pivot)
-    line((sx, sy - 8), (sx, sy - overhang - 2), THIN, linestyle=(0, (4, 3)))
+    @property
+    def far_ha(self) -> str:
+        """Horizontal alignment for text placed on the side away from the stylus."""
+        return "right" if self.hand > 0 else "left"
 
-    # Quick overhang gauge: three lines across the axis at overhang -1/0/+1 mm
-    # beyond the spindle centre. Swing the stylus over the spindle along the
-    # axis; its tip should land on the bold line.
-    gh = 10.0
+    # -- primitives ----------------------------------------------------------
+    def line(self, p: Point, q: Point, lw: float = THIN, **kw) -> None:
+        """Draw a straight line from p to q (sheet coordinates)."""
+        self.ax.plot([p[0], q[0]], [p[1], q[1]], color=kw.pop("color", INK),
+                     lw=lw, solid_capstyle="butt", **kw)
+
+    def polyline(self, pts: Sequence[Point], lw: float = THIN, **kw) -> None:
+        """Draw a connected line through pts (sheet coordinates)."""
+        self.ax.plot([p[0] for p in pts], [p[1] for p in pts], color=INK,
+                     lw=lw, **kw)
+
+    def text(self, x: float, y: float, s: str, size: float = 7, **kw) -> None:
+        """Place text at (x, y) in sheet coordinates."""
+        self.ax.text(x, y, s, fontsize=size, color=INK, **kw)
+
+    def save(self, path: str, fmt: str) -> None:
+        """Write the page to a file and release the figure."""
+        self.fig.savefig(path, format=fmt)
+        plt.close(self.fig)
+
+
+# ----------------------------------------------------------------------------
+# Drawing: protractor geometry
+# ----------------------------------------------------------------------------
+def draw_spindle(sh: Sheet) -> None:
+    """Spindle cut-out circle, centring crosshair and label."""
+    sh.ax.add_patch(Circle((sh.sx, sh.sy), SPINDLE_DIA / 2, fill=False, lw=MED,
+                           ec=INK))
+    sh.line((sh.sx - 8, sh.sy), (sh.sx + 8, sh.sy))
+    sh.line((sh.sx, sh.sy - 8), (sh.sx, sh.sy + 8))
+    sh.text(sh.sx + 5 * sh.hand, sh.sy + 3,
+            f"spindle Ø{SPINDLE_DIA:.2f} mm — cut out",
+            size=5.5, ha=sh.side_ha, va="bottom")
+
+
+def draw_overhang_gauge(sh: Sheet, overhang: float) -> None:
+    """Pivot-spindle axis continued past the spindle, plus three lines across
+    it at the calculated overhang (bold) and +/-1 mm (thin).
+
+    For a quick first setting, swing the stylus over the spindle along the
+    axis; its tip should land on the bold line.
+    """
+    sx, sy = sh.sx, sh.sy
+    sh.line((sx, sy - 8), (sx, sy - overhang - 2), THIN, linestyle=(0, (4, 3)))
     for k, lw in ((-1, THIN), (0, BOLD), (1, THIN)):
         yk = sy - overhang - k  # +1 mm = further from the spindle
-        line((sx - gh, yk), (sx + gh, yk), lw)
-    # outer-line labels on opposite ends so they never collide (1 mm apart)
-    text(sx - hand * (gh + 1.0), sy - overhang + 1.2, "−1 mm", size=4.8,
-         ha="right" if hand > 0 else "left", va="bottom")
-    text(sx - hand * (gh + 1.0), sy - overhang - 1.2, "+1 mm", size=4.8,
-         ha="right" if hand > 0 else "left", va="top")
-    text(sx, sy - overhang - 3.2,
-         f"OVERHANG {overhang:.2f} mm (bold line)", size=5.8,
-         ha="center", va="top", weight="bold")
+        sh.line((sx - GAUGE_HALF, yk), (sx + GAUGE_HALF, yk), lw)
+    # The outer lines are only 1 mm apart, so label them above and below.
+    lx = sx - sh.hand * (GAUGE_HALF + 1.0)
+    sh.text(lx, sy - overhang + 1.2, "−1 mm", size=4.8, ha=sh.far_ha,
+            va="bottom")
+    sh.text(lx, sy - overhang - 1.2, "+1 mm", size=4.8, ha=sh.far_ha, va="top")
+    sh.text(sx, sy - overhang - 3.2, f"OVERHANG {overhang:.2f} mm (bold line)",
+            size=5.8, ha="center", va="top", weight="bold")
 
-    # Direction to pivot
-    arr_len = min(d, (ph * ky) - sy - 42)
-    ax.add_patch(FancyArrowPatch(S, (sx, sy + arr_len), arrowstyle="-|>",
-                                 mutation_scale=8, lw=THIN, color=K,
-                                 linestyle=(0, (4, 3))))
-    text(sx + 2 * hand, sy + arr_len - 4,
-         f"toward arm pivot\nP2S = {d:.2f} mm",
-         size=6, ha="left" if hand > 0 else "right", va="top")
 
-    # Groove-radius reference arcs (short) around spindle
-    for r, lab in ((ri, "inner groove"), (ro, "outer groove")):
-        sxr, syr = stylus_xy(r, d, L, hand)
-        a0 = math.atan2(syr, sxr)
+def draw_pivot_arrow(sh: Sheet, p2s: float) -> None:
+    """Dashed arrow from the spindle toward the arm pivot, labelled with P2S."""
+    arr_len = min(p2s, sh.height - sh.sy - 42)  # stop short of the header
+    sh.ax.add_patch(FancyArrowPatch((sh.sx, sh.sy), (sh.sx, sh.sy + arr_len),
+                                    arrowstyle="-|>", mutation_scale=8, lw=THIN,
+                                    color=INK, linestyle=(0, (4, 3))))
+    sh.text(sh.sx + 2 * sh.hand, sh.sy + arr_len - 4,
+            f"toward arm pivot\nP2S = {p2s:.2f} mm", size=6, ha=sh.side_ha,
+            va="top")
+
+
+def draw_groove_reference_arcs(sh: Sheet, geo: ArmGeometry, ri: float,
+                               ro: float) -> None:
+    """Short dotted arcs (centred on the spindle) at the inner and outer groove
+    radius, ±12° either side of where the stylus crosses them."""
+    for r in (ri, ro):
+        x, y = stylus_xy(r, geo.p2s, geo.effective_length, sh.hand)
+        a0 = math.atan2(y, x)
         angs = [a0 + math.radians(t) for t in range(-12, 13)]
-        ax.plot([sx + r * math.cos(a) for a in angs],
-                [sy + r * math.sin(a) for a in angs],
-                color=K, lw=THIN, linestyle=(0, (1, 2)))
+        sh.polyline([(sh.sx + r * math.cos(a), sh.sy + r * math.sin(a))
+                     for a in angs], THIN, linestyle=(0, (1, 2)))
 
-    # Stylus arc (radius L about pivot)
-    pts = []
-    steps = 400
-    r_lo, r_hi = ri - 5.0, ro + 5.0
-    for i in range(steps + 1):
-        r = r_lo + (r_hi - r_lo) * i / steps
-        pts.append(P(*stylus_xy(r, d, L, hand)))
-    ax.plot([p[0] for p in pts], [p[1] for p in pts], color=K, lw=MED)
 
-    # Arc extension from just inside the inner groove all the way to the
-    # pivot-spindle axis, where it crosses at exactly `overhang` beyond the
-    # spindle centre. Parametrised by swing angle about the pivot.
+def draw_stylus_arc(sh: Sheet, geo: ArmGeometry, ri: float, ro: float) -> None:
+    """The stylus path: an arc of radius L about the pivot, from ARC_MARGIN
+    inside the inner groove to ARC_MARGIN outside the outer groove (solid).
+    A dashed extension continues it to the pivot-spindle axis, which it crosses
+    exactly `overhang` beyond the spindle centre."""
+    d, L, hand = geo.p2s, geo.effective_length, sh.hand
+    r_lo, r_hi = ri - ARC_MARGIN, ro + ARC_MARGIN
+
+    arc = [sh.to_sheet(*stylus_xy(r_lo + (r_hi - r_lo) * i / ARC_STEPS, d, L,
+                                  hand))
+           for i in range(ARC_STEPS + 1)]
+    sh.polyline(arc, MED)
+
+    # Parametrise the extension by swing angle phi about the pivot, because
+    # stylus_xy() loses precision near the axis (r -> overhang).
     ex, ey = stylus_xy(r_lo, d, L, hand)
     phi_end = math.atan2(abs(ex), d - ey)
-    ext = []
-    for i in range(201):
-        phi = phi_end * i / 200
-        ext.append(P(hand * L * math.sin(phi), d - L * math.cos(phi)))
-    ax.plot([p[0] for p in ext], [p[1] for p in ext], color=K, lw=THIN,
-            linestyle=(0, (3, 2)))
+    ext = [sh.to_sheet(hand * L * math.sin(phi_end * i / EXT_STEPS),
+                       d - L * math.cos(phi_end * i / EXT_STEPS))
+           for i in range(EXT_STEPS + 1)]
+    sh.polyline(ext, THIN, linestyle=(0, (3, 2)))
 
-    # Ticks across the arc at inner/outer groove
-    def arc_tick(r, half, lw):
-        x, y = stylus_xy(r, d, L, hand)
-        # arc tangent direction = perpendicular to (stylus - pivot)
-        vx, vy = x, y - d
-        n = math.hypot(vx, vy)
-        ux, uy = vx / n, vy / n  # along arm (normal to arc)
-        line(P(x - ux * half, y - uy * half), P(x + ux * half, y + uy * half), lw)
-        return x, y, ux, uy
 
+def draw_arc_ticks(sh: Sheet, geo: ArmGeometry, ri: float, ro: float) -> None:
+    """Ticks across the arc at the inner (IG) and outer (OG) groove. Each tick
+    lies along the arm direction (pivot -> stylus), i.e. normal to the arc."""
+    d, L = geo.p2s, geo.effective_length
     for r, lab in ((ri, "IG"), (ro, "OG")):
-        x, y, ux, uy = arc_tick(r, 3, MED)
-        tx, ty = P(x + ux * 5, y + uy * 5)
-        text(tx, ty, lab, size=5.5, ha="center", va="center")
+        x, y = stylus_xy(r, d, L, sh.hand)
+        vx, vy = x, y - d  # pivot -> stylus
+        n = math.hypot(vx, vy)
+        ux, uy = vx / n, vy / n
+        half = 3
+        sh.line(sh.to_sheet(x - ux * half, y - uy * half),
+                sh.to_sheet(x + ux * half, y + uy * half), MED)
+        tx, ty = sh.to_sheet(x + ux * 5, y + uy * 5)
+        sh.text(tx, ty, lab, size=5.5, ha="center", va="center")
 
-    # Null-point grids
-    G = args.grid_half  # half-size of grid square
-    null_pts = []
-    for idx, r in enumerate((n1, n2), start=1):
-        x, y = stylus_xy(r, d, L, hand)
+
+def draw_null_grids(sh: Sheet, geo: ArmGeometry, al: Alignment,
+                    half: int) -> List[Point]:
+    """Alignment grid and crosshair at each null point.
+
+    At a null the cantilever must be tangent to the groove, so:
+      * bold line          = groove tangent through the null (cantilever line)
+      * medium line        = radius through the null
+      * grey lines every 2 mm, parallel to the tangent (cartridge body sides)
+      * grey lines every 4 mm, parallel to the radius (cartridge front edge)
+
+    Args:
+        half: half-size of the grid square, mm (even).
+
+    Returns:
+        Both null points in geometry coordinates, for the caliper checks.
+    """
+    null_pts: List[Point] = []
+    for idx, r in enumerate((al.n1, al.n2), start=1):
+        x, y = stylus_xy(r, geo.p2s, geo.effective_length, sh.hand)
         null_pts.append((x, y))
-        rx, ry = x / r, y / r  # unit radial
-        tx, ty = -ry, rx  # unit groove tangent
-        # lines parallel to the groove tangent (cantilever / body sides)
-        for k in range(-G, G + 1, 2):
-            if k == 0:
-                continue
-            ox, oy = x + rx * k, y + ry * k
-            line(P(ox - tx * G, oy - ty * G), P(ox + tx * G, oy + ty * G), THIN,
-                 color="0.45")
-        # lines parallel to the radius (cartridge front edge)
-        for k in range(-G, G + 1, 4):
-            if k == 0:
-                continue
-            ox, oy = x + tx * k, y + ty * k
-            line(P(ox - rx * G, oy - ry * G), P(ox + rx * G, oy + ry * G), THIN,
-                 color="0.45")
-        # main crosshair through null
-        line(P(x - tx * (G + 4), y - ty * (G + 4)),
-             P(x + tx * (G + 4), y + ty * (G + 4)), BOLD)
-        line(P(x - rx * (G + 2), y - ry * (G + 2)),
-             P(x + rx * (G + 2), y + ry * (G + 2)), MED)
-        ax.add_patch(Circle(P(x, y), 0.35, fc="white", ec=K, lw=THIN, zorder=5))
-        lx, ly = P(x - rx * (G + 6), y - ry * (G + 6))
-        text(lx, ly, f"NULL {idx}\n{r:.2f} mm", size=6.5, ha="center",
-             va="center", weight="bold")
+        rx, ry = x / r, y / r  # unit vector along the radius
+        tx, ty = -ry, rx  # unit vector along the groove tangent
 
-    # ---------------- header ----------------
-    top = ph * ky - 12
-    text(12, top, f"Arc protractor — {name}", size=13, weight="bold", va="top")
-    std = args.standard.upper() if not args.ri else "custom"
-    sub = [s for s in (args.title, f"grooves {std} {ri:.3f}/{ro:.3f} mm",
-                       f"{'left' if hand < 0 else 'right'}-hand arm") if s]
-    text(12, top - 8, "   ·   ".join(sub), size=7.5, va="top")
-    geo = (f"P2S {d:.2f} mm    Effective length {L:.2f} mm    "
-           f"Overhang {overhang:.2f} mm    Offset {math.degrees(beta):.3f}°    "
-           f"Nulls {n1:.2f} / {n2:.2f} mm")
-    text(12, top - 14, geo, size=7.5, va="top", family="monospace")
+        def seg(cx: float, cy: float, dx: float, dy: float, h: float,
+                lw: float, **kw) -> None:
+            """Line centred on (cx, cy) along (dx, dy), half-length h."""
+            sh.line(sh.to_sheet(cx - dx * h, cy - dy * h),
+                    sh.to_sheet(cx + dx * h, cy + dy * h), lw, **kw)
 
-    # ---------------- caliper checks + error table ----------------
+        for k in range(-half, half + 1, 2):  # tangent-parallel lines
+            if k:
+                seg(x + rx * k, y + ry * k, tx, ty, half, THIN, color=GRID_INK)
+        for k in range(-half, half + 1, 4):  # radius-parallel lines
+            if k:
+                seg(x + tx * k, y + ty * k, rx, ry, half, THIN, color=GRID_INK)
+        seg(x, y, tx, ty, half + 4, BOLD)  # cantilever line
+        seg(x, y, rx, ry, half + 2, MED)  # radius line
+        sh.ax.add_patch(Circle(sh.to_sheet(x, y), 0.35, fc="white", ec=INK,
+                               lw=THIN, zorder=5))
+        lx, ly = sh.to_sheet(x - rx * (half + 6), y - ry * (half + 6))
+        sh.text(lx, ly, f"NULL {idx}\n{r:.2f} mm", size=6.5, ha="center",
+                va="center", weight="bold")
+    return null_pts
+
+
+# ----------------------------------------------------------------------------
+# Drawing: text blocks and scale checks
+# ----------------------------------------------------------------------------
+def draw_header(sh: Sheet, al: Alignment, geo: ArmGeometry, ri: float,
+                ro: float, std_label: str, title: str) -> None:
+    """Title, standard/arm-hand line and the geometry summary line."""
+    top = sh.height - 12
+    sh.text(MARGIN_X, top, f"Arc protractor — {al.name}", size=13,
+            weight="bold", va="top")
+    sub = [s for s in (title, f"grooves {std_label} {ri:.3f}/{ro:.3f} mm",
+                       f"{'left' if sh.hand < 0 else 'right'}-hand arm") if s]
+    sh.text(MARGIN_X, top - 8, "   ·   ".join(sub), size=7.5, va="top")
+    geo_line = (f"P2S {geo.p2s:.2f} mm    "
+                f"Effective length {geo.effective_length:.2f} mm    "
+                f"Overhang {geo.overhang:.2f} mm    "
+                f"Offset {geo.offset_deg:.3f}°    "
+                f"Nulls {al.n1:.2f} / {al.n2:.2f} mm")
+    sh.text(MARGIN_X, top - 14, geo_line, size=7.5, va="top",
+            family="monospace")
+
+
+def draw_tables(sh: Sheet, al: Alignment, geo: ArmGeometry,
+                null_pts: Sequence[Point], rows: Sequence[ErrorRow]) -> None:
+    """Caliper-check distances (left) and tracking-error table (right)."""
     n12 = math.dist(null_pts[0], null_pts[1])
-    ty0 = 112
-    text(12, ty0, "Caliper checks (measure on the print):", size=7,
-         weight="bold")
+    sh.text(MARGIN_X, TABLE_Y, "Caliper checks (measure on the print):",
+            size=7, weight="bold")
     checks = [
-        f"spindle centre → NULL 1 dot : {n1:7.2f} mm",
-        f"spindle centre → NULL 2 dot : {n2:7.2f} mm",
+        f"spindle centre → NULL 1 dot : {al.n1:7.2f} mm",
+        f"spindle centre → NULL 2 dot : {al.n2:7.2f} mm",
         f"NULL 1 dot → NULL 2 dot     : {n12:7.2f} mm",
-        f"spindle centre → bold OVERHANG line: {overhang:5.2f} mm",
+        f"spindle centre → bold OVERHANG line: {geo.overhang:5.2f} mm",
     ]
     for i, c in enumerate(checks):
-        text(12, ty0 - 4.5 * (i + 1), c, size=6.5, family="monospace")
+        sh.text(MARGIN_X, TABLE_Y - LINE_STEP * (i + 1), c, size=6.5,
+                family="monospace")
 
-    tx0 = 112
-    text(tx0, ty0, "Tracking error (this geometry):", size=7, weight="bold")
-    for i, (label, r, te, w) in enumerate(rows):
-        text(tx0, ty0 - 4.5 * (i + 1),
-             f"{label:<13} {r:6.2f} mm {te:+6.3f}°  {w:+.3f}°/cm",
-             size=6.3, family="monospace")
+    sh.text(RIGHT_COLUMN_X, TABLE_Y, "Tracking error (this geometry):", size=7,
+            weight="bold")
+    for i, row in enumerate(rows):
+        sh.text(RIGHT_COLUMN_X, TABLE_Y - LINE_STEP * (i + 1),
+                f"{row.label:<13} {row.radius:6.2f} mm {row.error_deg:+6.3f}°  "
+                f"{row.weighted:+.3f}°/cm", size=6.3, family="monospace")
 
-    # ---------------- scale-check rulers ----------------
-    def ruler_h(x0, y0, length=100):
-        line((x0, y0), (x0 + length, y0), MED)
-        for m in range(length + 1):
-            h = 4 if m % 10 == 0 else (2.8 if m % 5 == 0 else 1.6)
-            line((x0 + m, y0), (x0 + m, y0 + h), THIN if m % 10 else MED)
-            if m % 10 == 0:
-                text(x0 + m, y0 + 5, str(m // 10), size=5, ha="center")
-        text(x0, y0 - 4, f"{length} mm horizontal — measure end tick to end tick",
-             size=6)
 
-    def ruler_v(x0, y0, length=100):
-        line((x0, y0), (x0, y0 + length), MED)
-        for m in range(length + 1):
-            h = 4 if m % 10 == 0 else (2.8 if m % 5 == 0 else 1.6)
-            line((x0, y0 + m), (x0 - h, y0 + m), THIN if m % 10 else MED)
-            if m % 10 == 0:
-                text(x0 - 5, y0 + m, str(m // 10), size=5, ha="right",
-                     va="center")
-        text(x0 + 2.5, y0 + length / 2, f"{length} mm vertical",
-             size=6, rotation=90, va="center")
+def _tick_height(m: int) -> float:
+    """Ruler tick length (mm) for millimetre mark m: long/medium/short."""
+    return 4 if m % 10 == 0 else (2.8 if m % 5 == 0 else 1.6)
 
-    ruler_h(12, 16)
-    ruler_v(pw * kx - 18, 14)
 
-    # ISO/IEC 7810 ID-1 card outline
-    cw, chh = 85.60, 53.98
-    cx0, cy0 = 12, 36
-    ax.add_patch(Rectangle((cx0, cy0), cw, chh, fill=False, lw=MED, ec=K,
-                           linestyle=(0, (3, 2))))
-    text(cx0 + cw / 2, cy0 + chh / 2,
-         "Place any bank/credit card here\n(ID-1: 85.60 × 53.98 mm)\n"
-         "edges must line up",
-         size=6, ha="center", va="center")
+def draw_ruler_h(sh: Sheet, x0: float, y0: float, length: int = 100) -> None:
+    """Horizontal millimetre ruler starting at (x0, y0), labelled in cm."""
+    sh.line((x0, y0), (x0 + length, y0), MED)
+    for m in range(length + 1):
+        sh.line((x0 + m, y0), (x0 + m, y0 + _tick_height(m)),
+                THIN if m % 10 else MED)
+        if m % 10 == 0:
+            sh.text(x0 + m, y0 + 5, str(m // 10), size=5, ha="center")
+    sh.text(x0, y0 - 4, f"{length} mm horizontal — measure end tick to end tick",
+            size=6)
 
-    # Instructions
-    ix = 112
+
+def draw_ruler_v(sh: Sheet, x0: float, y0: float, length: int = 100) -> None:
+    """Vertical millimetre ruler starting at (x0, y0), labelled in cm."""
+    sh.line((x0, y0), (x0, y0 + length), MED)
+    for m in range(length + 1):
+        sh.line((x0, y0 + m), (x0 - _tick_height(m), y0 + m),
+                THIN if m % 10 else MED)
+        if m % 10 == 0:
+            sh.text(x0 - 5, y0 + m, str(m // 10), size=5, ha="right",
+                    va="center")
+    sh.text(x0 + 2.5, y0 + length / 2, f"{length} mm vertical", size=6,
+            rotation=90, va="center")
+
+
+def draw_card_outline(sh: Sheet, x0: float = 12, y0: float = 36) -> None:
+    """Dashed ISO/IEC 7810 ID-1 outline: any bank card should fit exactly."""
+    cw, chh = ID1_CARD
+    sh.ax.add_patch(Rectangle((x0, y0), cw, chh, fill=False, lw=MED, ec=INK,
+                              linestyle=(0, (3, 2))))
+    sh.text(x0 + cw / 2, y0 + chh / 2,
+            f"Place any bank/credit card here\n(ID-1: {cw:.2f} × {chh:.2f} mm)\n"
+            "edges must line up", size=6, ha="center", va="center")
+
+
+def draw_instructions(sh: Sheet, measured_x: float, measured_y: float) -> None:
+    """Printing and usage notes in the lower-right column."""
     notes = [
         "Print at 100% / 'Actual size' (never 'Fit to page').",
         "Check both 100 mm rulers & the card outline first.",
         "If off, re-run with --measured-x / --measured-y.",
-        f"Settings: x-cal {args.measured_x:.2f}  y-cal {args.measured_y:.2f}",
+        f"Settings: x-cal {measured_x:.2f}  y-cal {measured_y:.2f}",
         "",
         "Use: set P2S first. Cut out spindle hole. Quick",
         "start: point the dashed axis at the pivot, swing",
@@ -441,41 +758,154 @@ def build(args):
         "the cartridge body to the grid (offset/zenith).",
     ]
     for i, n in enumerate(notes):
-        text(ix, 82 - 4.2 * i, n, size=6)
+        sh.text(RIGHT_COLUMN_X, 82 - 4.2 * i, n, size=6)
 
-    out = args.output or (f"arc_protractor_{args.alignment}_{std.lower()}_"
-                          f"P2S{d:g}mm_{args.paper}.{args.format}")
-    # Optional diagonal watermark (e.g. for example/demo sheets)
+
+def draw_watermark(sh: Sheet, text: str) -> None:
+    """Three translucent copies of `text` along and parallel to the page
+    diagonal: a large one through the centre and smaller ones 80 mm either
+    side, kept clear of the page corners."""
+    W, H = sh.width, sh.height
+    ang = math.degrees(math.atan2(sh.page_h, sh.page_w))  # diagonal on paper
+    diag = math.hypot(W, H)
+    px, py = -H / diag, W / diag  # unit vector perpendicular to the diagonal
+    for off, size in ((0.0, 40), (-80.0, 21), (80.0, 21)):
+        sh.ax.text(W / 2 + px * off, H / 2 + py * off, text, fontsize=size,
+                   color=WATERMARK_INK, alpha=0.28, weight="bold",
+                   rotation=ang, rotation_mode="anchor", ha="center",
+                   va="center", zorder=50)
+
+
+# ----------------------------------------------------------------------------
+# Orchestration
+# ----------------------------------------------------------------------------
+def groove_radii(args: argparse.Namespace) -> Tuple[float, float, str]:
+    """Return (inner radius, outer radius, label) from --ri/--ro or --standard."""
+    if args.ri is not None:
+        return args.ri, args.ro, "custom"
+    ri, ro = GROOVE_STANDARDS[args.standard]
+    return ri, ro, args.standard.upper()
+
+
+def default_output_name(args: argparse.Namespace, std_label: str) -> str:
+    """Build the default output file name.
+
+    Example: arc_protractor_lofgren-a_iec_P2S222mm_letter.pdf
+    """
+    return (f"arc_protractor_{args.alignment}_{std_label.lower()}_"
+            f"P2S{args.p2s:g}mm_{args.paper}.{args.format}")
+
+
+def build(args: argparse.Namespace) -> str:
+    """Solve the geometry, print the report, draw the sheet and save it.
+
+    Args:
+        args: validated command-line settings (see parse_args()).
+
+    Returns:
+        The path of the file written.
+    """
+    ri, ro, std_label = groove_radii(args)
+    al = solve_nulls(args.alignment, ri, ro, args.nulls, args.label)
+    geo = solve_arm(args.p2s, al.n1, al.n2)
+    rows = tracking_error_table(geo, al, ri, ro)
+    print_report(al, geo, ri, ro, rows)
+
+    hand = -1 if args.left_handed else 1
+    sh = Sheet(args.paper, args.measured_x, args.measured_y, hand)
+
+    # Drawing order matters only where items overlap (later is on top).
+    draw_spindle(sh)
+    draw_overhang_gauge(sh, geo.overhang)
+    draw_pivot_arrow(sh, geo.p2s)
+    draw_groove_reference_arcs(sh, geo, ri, ro)
+    draw_stylus_arc(sh, geo, ri, ro)
+    draw_arc_ticks(sh, geo, ri, ro)
+    null_pts = draw_null_grids(sh, geo, al, args.grid_half)
+    draw_header(sh, al, geo, ri, ro, std_label, args.title)
+    draw_tables(sh, al, geo, null_pts, rows)
+    draw_ruler_h(sh, 12, 16)
+    draw_ruler_v(sh, sh.width - 18, 14)
+    draw_card_outline(sh)
+    draw_instructions(sh, args.measured_x, args.measured_y)
     if args.watermark:
-        W, H = pw * kx, ph * ky
-        ang = math.degrees(math.atan2(ph, pw))  # true diagonal on paper
-        diag = math.hypot(W, H)
-        px, py = -H / diag, W / diag  # unit vector perpendicular to diagonal
-        for off, size in ((0.0, 40), (-80.0, 21), (80.0, 21)):
-            ax.text(W / 2 + px * off, H / 2 + py * off, args.watermark,
-                    fontsize=size,
-                    color="#d62728", alpha=0.28, weight="bold",
-                    rotation=ang, rotation_mode="anchor", ha="center",
-                    va="center", zorder=50)
+        draw_watermark(sh, args.watermark)
 
-    fig.savefig(out, format=args.format)
-    plt.close(fig)
+    out = args.output or default_output_name(args, std_label)
+    sh.save(out, args.format)
     print(f"\nWrote {out}  ({args.paper}, print at 100%)")
     return out
 
 
-def main(argv=None):
+# ----------------------------------------------------------------------------
+# Self-test
+# ----------------------------------------------------------------------------
+def run_self_test() -> bool:
+    """Check the solvers against published null points and the geometry
+    against its own identities. Prints one line per check.
+
+    Returns:
+        True if every check passes.
+    """
+    checks: List[Tuple[str, bool]] = []
+
+    def near(a: float, b: float, tol: float) -> bool:
+        """True if a and b differ by no more than tol."""
+        return abs(a - b) <= tol
+
+    published = [  # (solver, standard, expected n1, n2, tolerance mm)
+        (nulls_lofgren_a, "iec", 66.00, 120.89, 0.01),
+        (nulls_lofgren_a, "din", 63.10, 119.17, 0.01),
+        (nulls_lofgren_b, "iec", 70.28, 116.60, 0.02),
+        (nulls_lofgren_b, "din", 67.41, 114.86, 0.02),
+        (nulls_stevenson, "iec", 60.325, 117.42, 0.01),
+    ]
+    for solver, std, e1, e2, tol in published:
+        n1, n2 = solver(*GROOVE_STANDARDS[std])
+        checks.append((f"{solver.__name__}({std}) = {n1:.2f}/{n2:.2f} "
+                       f"(published {e1}/{e2})",
+                       near(n1, e1, tol) and near(n2, e2, tol)))
+
+    for d in (200.0, 222.0, 300.0):
+        n1, n2 = nulls_lofgren_a(*GROOVE_STANDARDS["iec"])
+        geo = solve_arm(d, n1, n2)
+        L, beta = geo.effective_length, geo.offset
+        e1 = tracking_error_deg(n1, d, L, beta)
+        e2 = tracking_error_deg(n2, d, L, beta)
+        checks.append((f"P2S {d:g}: zero tracking error at both nulls",
+                       near(e1, 0, 1e-9) and near(e2, 0, 1e-9)))
+        x, y = stylus_xy(geo.overhang, d, L)
+        checks.append((f"P2S {d:g}: arc crosses axis at overhang "
+                       f"{geo.overhang:.3f} mm",
+                       near(x, 0, 1e-3) and near(y, -geo.overhang, 1e-9)))
+        checks.append((f"P2S {d:g}: P2S = effective length - overhang",
+                       near(d, L - geo.overhang, 1e-9)))
+
+    for name, ok in checks:
+        print(f"[{'PASS' if ok else 'FAIL'}] {name}")
+    passed = all(ok for _, ok in checks)
+    print(f"\n{'All' if passed else 'NOT all'} {len(checks)} checks passed.")
+    return passed
+
+
+# ----------------------------------------------------------------------------
+# Command line
+# ----------------------------------------------------------------------------
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    """Define and parse the command-line options, then validate them."""
     ap = argparse.ArgumentParser(
         description="Generate a printable, true-scale phono arc protractor.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("Examples")[1] if "Examples" in __doc__ else "")
-    ap.add_argument("--p2s", type=float, required=True,
-                    help="pivot-to-spindle (mounting) distance, mm. If your arm's "
-                         "spec sheet doesn't list it: P2S = effective length "
-                         "- overhang")
-    ap.add_argument("--alignment", default="lofgren-a",
-                    choices=["lofgren-a", "baerwald", "lofgren-b", "stevenson",
-                             "custom"])
+        epilog="Examples" + __doc__.split("Examples")[1])
+    ap.add_argument("--version", action="version",
+                    version=f"%(prog)s {__version__}")
+    ap.add_argument("--self-test", action="store_true",
+                    help="check the maths against published values and exit")
+    ap.add_argument("--p2s", type=float,
+                    help="pivot-to-spindle (mounting) distance, mm (required). "
+                         "If your arm's spec sheet doesn't list it: "
+                         "P2S = effective length - overhang")
+    ap.add_argument("--alignment", default="lofgren-a", choices=ALIGNMENTS)
     ap.add_argument("--nulls", type=float, nargs=2, metavar=("N1", "N2"),
                     help="custom null radii, mm (with --alignment custom)")
     ap.add_argument("--label", default="", help="name for a custom alignment")
@@ -499,15 +929,53 @@ def main(argv=None):
     ap.add_argument("--format", default="pdf", choices=["pdf", "svg"])
     ap.add_argument("-o", "--output", help="output file name")
     args = ap.parse_args(argv)
+    validate_args(ap, args)
+    return args
 
+
+def validate_args(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Normalise options and reject impossible values (exits via ap.error)."""
+    if args.self_test:
+        return
+    if args.p2s is None:
+        ap.error("--p2s is required (P2S = effective length - overhang)")
     if args.alignment == "baerwald":
         args.alignment = "lofgren-a"
     if (args.ri is None) != (args.ro is None):
         ap.error("--ri and --ro must be given together")
+    if args.ri is not None and not 0 < args.ri < args.ro:
+        ap.error("need 0 < --ri < --ro")
+    if args.alignment == "custom":
+        if not args.nulls:
+            ap.error("--alignment custom requires --nulls N1 N2")
+        if min(args.nulls) <= 0 or args.nulls[0] == args.nulls[1]:
+            ap.error("--nulls must be two different positive radii")
+    elif args.nulls:
+        ap.error("--nulls is only used with --alignment custom")
+    if not 50 <= args.p2s <= 1000:
+        ap.error("--p2s should be in millimetres (expected 50-1000)")
+    for name in ("measured_x", "measured_y"):
+        if not 80 <= getattr(args, name) <= 120:
+            ap.error(f"--{name.replace('_', '-')} should be the measured "
+                     "length of a 100 mm ruler (80-120)")
+    if args.grid_half < 2:
+        ap.error("--grid-half must be at least 2")
     if args.grid_half % 2:
-        args.grid_half += 1
-    build(args)
+        args.grid_half += 1  # grid lines are drawn every 2 mm
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Entry point. Returns a process exit code (0 = success)."""
+    args = parse_args(argv)
+    if args.self_test:
+        return 0 if run_self_test() else 1
+    try:
+        build(args)
+    except ValueError as exc:  # geometry impossible for these inputs
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -191,6 +191,8 @@ Tracking error  :
 | `--watermark` | | Diagonal watermark text, for example `"DO NOT USE: EXAMPLE ONLY"` (used for the demo sheet in `examples/`) |
 | `--format` | `pdf` | `pdf` or `svg` |
 | `-o`, `--output` | auto | Output file name |
+| `--self-test` | | Check the maths against published null points and geometry identities, then exit |
+| `--version` | | Show the version number and exit |
 
 ## Printing accurately
 
@@ -230,6 +232,24 @@ overhang                 = L − D
 offset angle      β      = asin((n1 + n2) / (2L))
 tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 ```
+
+## For developers: how the code is organised
+
+`arc_protractor.py` is one self-contained file. Its header contains a **pseudo-code summary of the program flow**, the geometry formulas and the coordinate conventions. Every function and class has a docstring, and the code uses type hints throughout.
+
+| Section | What it does |
+|---|---|
+| Constants | Groove standards, paper sizes, line weights, layout positions |
+| Data structures | `Alignment` (name + null radii), `ArmGeometry` (P2S, L, overhang, offset), `ErrorRow` |
+| Null-point solvers | `nulls_lofgren_a`, `nulls_lofgren_b`, `nulls_stevenson`, `solve_nulls` |
+| Exact arm geometry | `arm_geometry` / `solve_arm`, `tracking_error_deg`, `stylus_xy`, `tracking_error_table` |
+| Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
+| Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, rulers, card, tables, watermark … |
+| Orchestration | `build()`: solve → report → draw → save |
+| Self-test | `run_self_test()`: published null points, zero error at the nulls, arc/overhang consistency, P2S = L − overhang |
+| Command line | `parse_args`, `validate_args`, `main` (returns an exit code) |
+
+Before submitting a change, run `python arc_protractor.py --self-test`. All checks should pass.
 
 ## Disclaimer
 
