@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0] - 2026-12-05
+
+### Added
+- The stylus arc now continues (dashed) from the inner groove to the pivot–spindle axis, where it crosses exactly at the calculated overhang beyond the spindle centre.
+- Quick overhang gauge next to the spindle: three lines across the axis at the calculated overhang (bold) and ±1 mm, for a fast first setting.
+- Pivot–spindle axis drawn past the spindle; new caliper check "spindle centre → bold OVERHANG line".
+- README: step-by-step Windows 11 guide for first-time Python users (Python install manager via Microsoft Store, WinGet or python.org; pip; Open in Terminal; troubleshooting).
+
+### Changed
+- Spindle label moved beside the spindle hole to make room for the overhang gauge.
+- On-sheet instructions and README usage steps now include the quick overhang step.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

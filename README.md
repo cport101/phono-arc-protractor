@@ -21,8 +21,9 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
 - **Scale verification printed on the sheet:**
   - 100 mm rulers in **both** directions (a printer can scale X and Y differently)
   - an ISO/IEC 7810 ID-1 card outline (85.60 × 53.98 mm) that any bank or credit card should fit exactly
-  - caliper distances to measure: spindle → null 1, spindle → null 2, and null 1 → null 2
+  - caliper distances to measure: spindle → null 1, spindle → null 2, null 1 → null 2, and spindle → overhang line
 - **Printer correction:** measure the rulers on a test print and pass `--measured-x` / `--measured-y`; the next print is scaled to cancel the error
+- **Quick overhang gauge:** the stylus arc continues (dashed) to the pivot–spindle axis, where it crosses three short lines at the calculated overhang (bold) and ±1 mm, for a fast first setting before the fine alignment at the nulls
 - Letter or A4 paper, right- or left-hand arms, PDF or SVG output
 
 ## Verified null points
@@ -37,13 +38,91 @@ The values the script computes match the published figures:
 
 ## Installation
 
-Requires Python 3.8+ and matplotlib.
+You need **Python 3.8 or newer** and the **matplotlib** package. If you already use Python, the short version is:
 
 ```bash
-git clone https://github.com/cport101/phono-arc-protractor.git
-cd phono-arc-protractor
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
+
+New to Python on Windows? Follow the step-by-step guide below.
+
+### Step-by-step for first-time Python users (Windows 11)
+
+Windows 11 has three built-in features that make this easier:
+
+- **Microsoft Store**: installs Python with one click and keeps it up to date.
+- **WinGet** (Windows Package Manager): a command-line installer that comes with Windows 11, so you can install software by typing one command.
+- **Windows Terminal**: the default command window in Windows 11. In File Explorer you can right-click inside any folder and choose **Open in Terminal**, which opens a command window already in that folder, so you don't have to type the folder path.
+
+#### 1. Install Python
+
+Python's official Windows installer is now the **Python install manager**. It installs Python and keeps it updated. Use **one** of these options:
+
+- **Option A: Microsoft Store (easiest).** Open the **Microsoft Store** app, search for **Python install manager** (published by the *Python Software Foundation*) and click **Install**.
+- **Option B: one command with WinGet.** Right-click the Start button and choose **Terminal**, then type:
+  ```powershell
+  winget install 9NQ7512CXL7T
+  ```
+- **Option C: download it from the website.** Go to <https://www.python.org/downloads/>, download the Windows **Python install manager**, double-click the downloaded file and choose **Install**.
+
+Then **close and reopen Terminal**, and check that it worked:
+
+```powershell
+python --version
+```
+
+You should see a version number such as `Python 3.15.0`. The first time you run `python`, the install manager may offer to download the latest Python. If it asks, answer **Y**. `py list` shows which Python versions are installed.
+
+> **Using the older "classic" installer (`python-3.x.x-amd64.exe`) instead?** On its first screen, tick **"Add python.exe to PATH"** before you click Install. Without it, the `python` command won't be found.
+>
+> **Typing `python` just opens the Microsoft Store?** Windows has a placeholder `python` command that does this until Python is installed. Install Python with one of the options above, then reopen Terminal. If it still happens, go to **Settings → Apps → Advanced app settings → App execution aliases** and turn off the two "App Installer: python.exe / python3.exe" entries.
+
+#### 2. pip (the package installer) is already included
+
+**pip** is Python's tool for installing add-on packages like matplotlib, and it comes with Python, so you don't need to download it separately. Check it:
+
+```powershell
+python -m pip --version
+```
+
+If Windows says pip is missing (rare), this command reinstalls it:
+
+```powershell
+python -m ensurepip --upgrade
+```
+
+pip's own documentation is at <https://pip.pypa.io/en/stable/installation/>. Always running pip as `python -m pip` makes sure it installs packages into the same Python you'll use to run the script.
+
+#### 3. Get this project
+
+- **Without Git (simplest):** on this project's GitHub page, click the green **Code** button, choose **Download ZIP**, then right-click the downloaded file and choose **Extract All…**.
+- **With Git:** install Git with `winget install --id Git.Git -e`, reopen Terminal, then run
+  `git clone https://github.com/cport101/phono-arc-protractor.git`
+
+#### 4. Install matplotlib
+
+In File Explorer, open the `phono-arc-protractor` folder, right-click in an empty part of the window and choose **Open in Terminal**. Then type:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+#### 5. Make your protractor
+
+```powershell
+python arc_protractor.py --p2s 222 --alignment lofgren-a
+```
+
+Replace `222` with your own arm's pivot-to-spindle distance. The PDF appears in the same folder. Open it (Microsoft Edge opens PDFs by default) and print it at **Actual size / 100%** scale. See [Printing accurately](#printing-accurately).
+
+#### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `'python' is not recognized…` | Close and reopen Terminal after installing Python. If you used the classic installer, run it again and tick **Add python.exe to PATH**. |
+| `No module named matplotlib` | Run step 4 again from the project folder. |
+| pip tries to *build* matplotlib and fails with compiler errors | Your Python version may be too new for matplotlib's ready-made packages. Install the previous version with `py install 3.14`, then use `py -3.14 -m pip install -r requirements.txt` and `py -3.14 arc_protractor.py …` |
+| `can't open file 'arc_protractor.py'` | Terminal isn't in the project folder. Use **Open in Terminal** from that folder, or `cd` into it. |
 
 ## Usage
 
@@ -108,8 +187,9 @@ Tracking error  :
 
 1. **Set P2S first.** The protractor assumes the arm is mounted at the P2S you entered.
 2. Put the sheet on the platter over the spindle.
-3. **Overhang:** lower the stylus onto the arc and swing the arm. Rotate the sheet about the spindle and slide the cartridge in the headshell slots until the stylus follows the arc at both ends (the IG and OG marks).
-4. **Offset / zenith:** place the stylus on each null dot. Set the cantilever along the bold tangent line and square the cartridge body to the grid. Repeat at both nulls until both are right without further adjustment.
+3. **Quick overhang (ballpark):** turn the sheet so the dashed axis line points straight at the arm pivot. Swing the arm in until the stylus is over the axis just beyond the spindle, and slide the cartridge in the headshell slots until the stylus tip sits on the bold **OVERHANG** line. The thin lines on either side are ±1 mm.
+4. **Overhang (fine):** lower the stylus onto the arc and swing the arm. Rotate the sheet about the spindle and slide the cartridge in the headshell slots until the stylus follows the arc at both ends (the IG and OG marks).
+5. **Offset / zenith:** place the stylus on each null dot. Set the cantilever along the bold tangent line and square the cartridge body to the grid. Repeat at both nulls until both are right without further adjustment.
 
 ## The maths
 
@@ -159,7 +239,7 @@ This program is free software: you can redistribute it and/or modify it under th
 ```bash
 git clone https://github.com/cport101/phono-arc-protractor.git
 cd phono-arc-protractor
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python arc_protractor.py --p2s <your P2S in mm> --alignment lofgren-a
 ```
 

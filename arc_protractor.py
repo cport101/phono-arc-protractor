@@ -64,7 +64,7 @@ Examples
   python arc_protractor.py --p2s 222 --measured-x 99.4 --measured-y 100.3
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 import argparse
 import math
@@ -247,8 +247,27 @@ def build(args):
     ax.add_patch(Circle(S, SPINDLE_DIA / 2, fill=False, lw=MED, ec=K))
     line((sx - 8, sy), (sx + 8, sy))
     line((sx, sy - 8), (sx, sy + 8))
-    text(sx, sy - 11, f"spindle  Ø{SPINDLE_DIA:.2f} mm — cut out",
-         size=5.5, ha="center")
+    text(sx + 5 * hand, sy + 3, f"spindle Ø{SPINDLE_DIA:.2f} mm — cut out",
+         size=5.5, ha="left" if hand > 0 else "right", va="bottom")
+
+    # Pivot-spindle axis continued past the spindle (away from the pivot)
+    line((sx, sy - 8), (sx, sy - overhang - 2), THIN, linestyle=(0, (4, 3)))
+
+    # Quick overhang gauge: three lines across the axis at overhang -1/0/+1 mm
+    # beyond the spindle centre. Swing the stylus over the spindle along the
+    # axis; its tip should land on the bold line.
+    gh = 10.0
+    for k, lw in ((-1, THIN), (0, BOLD), (1, THIN)):
+        yk = sy - overhang - k  # +1 mm = further from the spindle
+        line((sx - gh, yk), (sx + gh, yk), lw)
+    # outer-line labels on opposite ends so they never collide (1 mm apart)
+    text(sx - hand * (gh + 1.0), sy - overhang + 1.2, "−1 mm", size=4.8,
+         ha="right" if hand > 0 else "left", va="bottom")
+    text(sx - hand * (gh + 1.0), sy - overhang - 1.2, "+1 mm", size=4.8,
+         ha="right" if hand > 0 else "left", va="top")
+    text(sx, sy - overhang - 3.2,
+         f"OVERHANG {overhang:.2f} mm (bold line)", size=5.8,
+         ha="center", va="top", weight="bold")
 
     # Direction to pivot
     arr_len = min(d, (ph * ky) - sy - 42)
@@ -276,6 +295,18 @@ def build(args):
         r = r_lo + (r_hi - r_lo) * i / steps
         pts.append(P(*stylus_xy(r, d, L, hand)))
     ax.plot([p[0] for p in pts], [p[1] for p in pts], color=K, lw=MED)
+
+    # Arc extension from just inside the inner groove all the way to the
+    # pivot-spindle axis, where it crosses at exactly `overhang` beyond the
+    # spindle centre. Parametrised by swing angle about the pivot.
+    ex, ey = stylus_xy(r_lo, d, L, hand)
+    phi_end = math.atan2(abs(ex), d - ey)
+    ext = []
+    for i in range(201):
+        phi = phi_end * i / 200
+        ext.append(P(hand * L * math.sin(phi), d - L * math.cos(phi)))
+    ax.plot([p[0] for p in ext], [p[1] for p in ext], color=K, lw=THIN,
+            linestyle=(0, (3, 2)))
 
     # Ticks across the arc at inner/outer groove
     def arc_tick(r, half, lw):
@@ -345,6 +376,7 @@ def build(args):
         f"spindle centre → NULL 1 dot : {n1:7.2f} mm",
         f"spindle centre → NULL 2 dot : {n2:7.2f} mm",
         f"NULL 1 dot → NULL 2 dot     : {n12:7.2f} mm",
+        f"spindle centre → bold OVERHANG line: {overhang:5.2f} mm",
     ]
     for i, c in enumerate(checks):
         text(12, ty0 - 4.5 * (i + 1), c, size=6.5, family="monospace")
@@ -399,8 +431,10 @@ def build(args):
         "If off, re-run with --measured-x / --measured-y.",
         f"Settings: x-cal {args.measured_x:.2f}  y-cal {args.measured_y:.2f}",
         "",
-        "Use: set P2S first. Cut out spindle hole. Rotate",
-        "the sheet about the spindle so the stylus tracks",
+        "Use: set P2S first. Cut out spindle hole. Quick",
+        "start: point the dashed axis at the pivot, swing",
+        "the stylus over the spindle onto the bold OVERHANG",
+        "line. Then rotate the sheet so the stylus tracks",
         "the arc at both ends (adjust overhang in the",
         "headshell slots). Then at each null set the",
         "cantilever on the bold tangent line and square",
