@@ -64,7 +64,7 @@ Examples
   python arc_protractor.py --p2s 222 --measured-x 99.4 --measured-y 100.3
 """
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 import argparse
 import math
@@ -470,7 +470,9 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Examples")[1] if "Examples" in __doc__ else "")
     ap.add_argument("--p2s", type=float, required=True,
-                    help="pivot-to-spindle (mounting) distance, mm")
+                    help="pivot-to-spindle (mounting) distance, mm. If your arm's "
+                         "spec sheet doesn't list it: P2S = effective length "
+                         "- overhang")
     ap.add_argument("--alignment", default="lofgren-a",
                     choices=["lofgren-a", "baerwald", "lofgren-b", "stevenson",
                              "custom"])

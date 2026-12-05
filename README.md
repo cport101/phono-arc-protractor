@@ -113,7 +113,7 @@ python -m pip install -r requirements.txt
 python arc_protractor.py --p2s 222 --alignment lofgren-a
 ```
 
-Replace `222` with your own arm's pivot-to-spindle distance. The PDF appears in the same folder. Open it (Microsoft Edge opens PDFs by default) and print it at **Actual size / 100%** scale. See [Printing accurately](#printing-accurately).
+Replace `222` with your own arm's pivot-to-spindle distance (P2S = tonearm effective length − overhang; see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance)). The PDF appears in the same folder. Open it (Microsoft Edge opens PDFs by default) and print it at **Actual size / 100%** scale. See [Printing accurately](#printing-accurately).
 
 #### Troubleshooting
 
@@ -123,6 +123,22 @@ Replace `222` with your own arm's pivot-to-spindle distance. The PDF appears in 
 | `No module named matplotlib` | Run step 4 again from the project folder. |
 | pip tries to *build* matplotlib and fails with compiler errors | Your Python version may be too new for matplotlib's ready-made packages. Install the previous version with `py install 3.14`, then use `py -3.14 -m pip install -r requirements.txt` and `py -3.14 arc_protractor.py …` |
 | `can't open file 'arc_protractor.py'` | Terminal isn't in the project folder. Use **Open in Terminal** from that folder, or `cd` into it. |
+
+## Finding your P2S (pivot-to-spindle distance)
+
+The script needs your arm's **P2S**: the distance from the centre of the tonearm pivot to the centre of the platter spindle. If your arm's specification sheet doesn't state it (it may be called *mounting distance*), work it out from two figures that almost every tonearm spec sheet does list:
+
+```
+P2S = Tonearm Effective Length − Overhang
+```
+
+*Example:* an arm specified with an effective length of 239.3 mm and an overhang of 17.3 mm has a P2S of 239.3 − 17.3 = **222.0 mm**.
+
+Notes:
+
+- Take both figures from the **same** spec sheet, for the alignment the manufacturer designed the arm for.
+- Your arm's P2S is fixed by how it is mounted, so it is the one number this script needs from you. For the alignment you choose, the script then calculates its own effective length and overhang, which can differ slightly from the manufacturer's. That is expected: set the cartridge to the overhang shown on the sheet.
+- If the arm is already installed, you can also measure P2S directly, centre of pivot to centre of spindle, with a long rule or calipers. Check it against the formula.
 
 ## Usage
 
@@ -160,7 +176,7 @@ Tracking error  :
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--p2s` | *(required)* | Pivot-to-spindle (mounting) distance, mm |
+| `--p2s` | *(required)* | Pivot-to-spindle (mounting) distance, mm. If it isn't listed: P2S = effective length − overhang (see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance)) |
 | `--alignment` | `lofgren-a` | `lofgren-a`, `baerwald`, `lofgren-b`, `stevenson`, `custom` |
 | `--nulls N1 N2` | | Null radii for `custom`, mm |
 | `--label` | | Name shown for a custom alignment |
@@ -186,7 +202,7 @@ Tracking error  :
 
 ## How to use the protractor
 
-1. **Set P2S first.** The protractor assumes the arm is mounted at the P2S you entered.
+1. **Set P2S first.** The protractor assumes the arm is mounted at the P2S you entered (P2S = tonearm effective length − overhang, from the arm's spec sheet).
 2. Put the sheet on the platter over the spindle.
 3. **Quick overhang (ballpark):** turn the sheet so the dashed axis line points straight at the arm pivot. Swing the arm in until the stylus is over the axis just beyond the spindle, and slide the cartridge in the headshell slots until the stylus tip sits on the bold **OVERHANG** line. The thin lines on either side are ±1 mm.
 4. **Overhang (fine):** lower the stylus onto the arc and swing the arm. Rotate the sheet about the spindle and slide the cartridge in the headshell slots until the stylus follows the arc at both ends (the IG and OG marks).

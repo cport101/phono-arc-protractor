@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.2] - 2026-12-05
+
+### Added
+- README section "Finding your P2S": P2S = Tonearm Effective Length − Overhang, with a worked example and notes.
+- The same formula in the `--p2s` help text, the options table, the Windows quick-start and the usage steps.
+
 ## [1.1.1] - 2026-12-05
 
 ### Added
