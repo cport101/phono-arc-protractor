@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0] - 2026-12-06
+
+### Added
+- Löfgren C alignment (`--alignment lofgren-c`) using V. M. Jovanovic's closed-form "Exact" solution (JAES vol. 70 no. 3, 2022, Eqs. 27–31). The null points are solved for the arm's P2S.
+- `--alignment lofgren-c-perfect`: the true least-mean-squares optimum, found numerically from the exact tracking-error expression.
+- `lofgren-c-approx` alias for the classic 70.29 / 116.60 mm null points.
+- Self-test checks against every row of Jovanovic's Tables 1 and 3 (28 checks in total).
+- Explanations of what Löfgren C is, and why you might choose it, in the script header, the code and a new README section "Choosing an alignment", with a distortion comparison.
+
+### Changed
+- `lofgren-b` sheets and reports are now titled "Löfgren B (approx. Löfgren C)", following Jovanovic (2022), which shows these widely used null points are an approximate Löfgren C. The null points themselves are unchanged.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

@@ -36,9 +36,15 @@ Program flow (pseudo-code)
         if args.self_test: run_self_test(); exit
 
         ri, ro       <- groove radii              # IEC / DIN / --ri --ro
-        name, n1, n2 <- solve_nulls(alignment, ri, ro)
+        name, n1, n2 <- solve_nulls(alignment, ri, ro, P2S)
                           lofgren-a : closed form (equal peak distortion)
-                          lofgren-b : min RMS distortion, Löfgren A offset kept
+                          lofgren-b : approx. Löfgren C (Eq. 26; S fixed)
+                          lofgren-c : repeat  L <- sqrt(P2S^2 + a2)
+                                        (p, a2) <- Jovanovic Eqs. 27-28 at L
+                                      until L stops changing;
+                                      n1, n2 <- p -/+ sqrt(p^2 - a2)
+                          lofgren-c-perfect : same loop, but (p, a2) from a
+                                      Newton minimisation of the exact error
                           stevenson : n1 = ri ; bisection for n2
                           custom    : user's --nulls
         geo          <- solve_arm(P2S, n1, n2)    # exact L, overhang, offset
@@ -70,16 +76,44 @@ weighted tracking distortion is proportional to
 
     f(r) = 1 - (n1 + n2)/r + n1*n2/r^2
 
-so the null points depend only on the inner/outer groove radii, not on arm
-length:
+For all alignments except Löfgren C, the null points depend only on the
+inner and outer groove radii, not on arm length:
 
-  * lofgren-a  (a.k.a. Baerwald) - equal peak distortion at inner groove,
-               outer groove and between the nulls
-  * lofgren-b  - lowest RMS (average) distortion over the groove range, with
-               the linear offset kept at the Löfgren A value (Löfgren's method)
+  * lofgren-a  (a.k.a. Baerwald) - "minimax": the three distortion peaks (inner
+               groove, between the nulls, outer groove) are made equal, so
+               the WORST-case distortion is as low as possible
+  * lofgren-b  - the 70.29/116.60 mm (IEC) null points sold as "Löfgren B".
+               Jovanovic (2022) shows these are an APPROXIMATE Löfgren C
+               (his Eq. 26); alias lofgren-c-approx
+  * lofgren-c  - least-mean-squares: the AVERAGE (RMS) distortion over the
+               whole side is as low as possible (see below)
   * stevenson  - inner null placed at the innermost groove; lowest distortion
                at the end of the side
   * custom     - your own null points via --nulls N1 N2
+
+What Löfgren C is, and why you might choose it
+----------------------------------------------
+Erik Löfgren (1938) proposed two ways to judge an alignment. Löfgren A
+minimises the largest distortion anywhere on the record. The other minimises
+the mean-square distortion integrated across the whole playing surface; with
+the offset angle also free, Graeme Dennes named this "Löfgren C". Compared
+with Löfgren A it gives lower distortion over most of the side, at the cost
+of somewhat higher distortion in the first ~5 mm and especially the last
+~5 mm before the inner groove (which many records never reach).
+
+Löfgren never solved C in closed form. The widely used null points
+70.29/116.60 mm (often labelled "Löfgren B") come from an approximation.
+V. M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment",
+J. Audio Eng. Soc. 70(3):199-207 (2022), https://doi.org/10.17743/jaes.2021.0061,
+derived the closed-form optimum (Eqs. 27-31). It shows the true null points
+are near 70.0/116.0 mm, up to 0.6 mm from the approximate ones, and that they
+shift slightly with effective length, so this program solves them for your
+arm's P2S. Two variants are provided:
+
+  * lofgren-c         - Jovanovic's closed-form "Exact" formulas; within
+                        about 0.02 mm / 0.02 degrees of the true optimum
+  * lofgren-c-perfect - the true optimum, found numerically from the exact
+                        tracking-error expression (the paper's "Perfect")
 
 Given P2S = D and nulls n1, n2, the arm geometry is solved EXACTLY:
 
@@ -108,6 +142,7 @@ Printing accuracy
 Examples
 --------
   python arc_protractor.py --p2s 222 --alignment lofgren-a
+  python arc_protractor.py --p2s 222 --alignment lofgren-c
   python arc_protractor.py --p2s 222 --alignment stevenson --paper a4
   python arc_protractor.py --p2s 222 --alignment lofgren-b --standard din
   python arc_protractor.py --p2s 222 --alignment custom --nulls 66.0 120.9
@@ -117,7 +152,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import argparse
 import math
@@ -126,6 +161,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import matplotlib
+import numpy as np  # installed with matplotlib
 
 matplotlib.use("Agg")  # file output only; no screen/GUI backend needed
 import matplotlib.pyplot as plt  # noqa: E402
@@ -151,7 +187,8 @@ PAPER = {
     "a4": (210.0, 297.0),
 }
 
-ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-b", "stevenson", "custom")
+ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-b", "lofgren-c-approx",
+              "lofgren-c", "lofgren-c-perfect", "stevenson", "custom")
 
 SPINDLE_DIA = 7.24  # nominal 12" LP spindle diameter, mm
 ID1_CARD = (85.60, 53.98)  # ISO/IEC 7810 ID-1 card (bank card), mm
@@ -255,16 +292,23 @@ def nulls_lofgren_a(ri: float, ro: float) -> Tuple[float, float]:
 
 
 def nulls_lofgren_b(ri: float, ro: float) -> Tuple[float, float]:
-    """Löfgren B null points (minimum RMS distortion).
+    """'Löfgren B' as commonly published = APPROXIMATE Löfgren C null points.
 
-    Following Löfgren's original method, the linear offset (L*sin(beta), which
-    equals (n1 + n2)/2) is kept at its Löfgren A value, i.e. S = n1 + n2 is
-    fixed. P = n1*n2 is then chosen to minimise the integral of f(r)^2 over
-    [ri, ro]. Setting d/dP = 0 gives P = (S*I3 - I2) / I4, where
-    Ik = integral of r^-k dr from ri to ro. n1, n2 are the roots of
-    x^2 - S*x + P = 0.
+    These are the 70.29/116.60 mm (IEC) null points used by most "Löfgren B"
+    protractors. Jovanovic (JAES 2022, Eq. 26) shows they come from an
+    approximate least-mean-squares (Löfgren C) solution: the linear offset
+    (L*sin(beta) = (n1 + n2)/2) is kept at its Löfgren A value, i.e.
+    S = n1 + n2 is fixed, and only P = n1*n2 is optimised. (Dennes' true
+    "Löfgren B" is the optimal overhang for a GIVEN fixed offset angle; it is
+    not implemented here.) For the arm-specific LMS optimum see
+    nulls_lofgren_c().
 
-    Reproduces the published 70.28/116.60 (IEC) and 67.41/114.86 (DIN) values.
+    Minimising the integral of f(r)^2 over [ri, ro] with S fixed gives
+    P = (S*I3 - I2) / I4, where Ik = integral of r^-k dr from ri to ro.
+    n1, n2 are the roots of x^2 - S*x + P = 0.
+
+    Reproduces the published 70.285/116.604 (IEC) and 67.41/114.86 (DIN)
+    values, identical to Jovanovic's Eq. 26.
 
     Args:
         ri: inner groove radius, mm.
@@ -317,24 +361,191 @@ def nulls_stevenson(ri: float, ro: float) -> Tuple[float, float]:
     return n1, 0.5 * (lo + hi)
 
 
+# ----------------------------------------------------------------------------
+# Löfgren C (unconstrained least-mean-squares) - V. M. Jovanovic,
+# "New Analytical Results for Löfgren C Tonearm Alignment",
+# J. Audio Eng. Soc., vol. 70, no. 3, pp. 199-207 (2022 March),
+# https://doi.org/10.17743/jaes.2021.0061
+#
+# What it is: the alignment that minimises the MEAN-SQUARE weighted tracking
+# error (a direct proxy for 2nd-harmonic tracking distortion) integrated over
+# the whole groove range, with both overhang and offset angle free. Löfgren A
+# instead minimises the WORST-case value. Löfgren C trades a little more
+# distortion at the very start and especially the very end of a side for
+# lower distortion over most of the record. See the module docstring.
+#
+# Notation from the paper: linear offset p = L*sin(beta) and
+# a2 = 2*L*H - H^2 (H = overhang). In this program's terms
+# p = (n1 + n2)/2 and a2 = n1*n2, so L^2 = P2S^2 + a2.
+# Unlike the other alignments, the Löfgren C null points depend (slightly) on
+# the effective length L.
+# ----------------------------------------------------------------------------
+LOFGREN_C_METHODS = ("exact", "perfect")
+
+
+def lofgren_c_exact(L: float, ri: float, ro: float) -> Tuple[float, float]:
+    """Jovanovic's closed-form 'Exact' Löfgren C optimum for arm length L.
+
+    Eq. (27):
+        p = [ (L^2 + R1R2)(R2 - R1)^3
+              - sqrt( (R2 - R1)^6 (L^2 + R1R2)^2
+                      - 4 L^2 R1^2 R2^2 K^2 ) ]
+            / [ 4 R1R2 Q ln(R2/R1) - 6 R1R2 (R2^2 - R1^2) ]
+        with Q = R1^2 + R1R2 + R2^2 and K = 2 Q ln(R2/R1) - 3 (R2^2 - R1^2)
+    Eq. (28):
+        a2 = 3 R1R2 [ p (R1 + R2) - R1R2 ] / Q
+
+    "Exact" means it uses Löfgren's (very accurate) approximation of the
+    weighted tracking error; the paper reports errors within 0.02 mm and
+    0.02 degrees of the fully numerical optimum.
+
+    Args:
+        L: effective length, mm.
+        ri, ro: inner and outer groove radii (R1, R2), mm.
+
+    Returns:
+        (p, a2): linear offset, mm, and a2 = n1*n2, mm^2.
+
+    Raises:
+        ValueError: if the formula has no real solution (arm far too short).
+    """
+    r1, r2 = ri, ro
+    q = r1 * r1 + r1 * r2 + r2 * r2
+    lg = math.log(r2 / r1)
+    k = 2.0 * q * lg - 3.0 * (r2 * r2 - r1 * r1)
+    root = ((r2 - r1) ** 6 * (L * L + r1 * r2) ** 2
+            - 4.0 * L * L * r1 ** 2 * r2 ** 2 * k * k)
+    if root < 0:
+        raise ValueError(f"Löfgren C has no solution for L = {L:.1f} mm")
+    num = (L * L + r1 * r2) * (r2 - r1) ** 3 - math.sqrt(root)
+    den = 4.0 * r1 * r2 * q * lg - 6.0 * r1 * r2 * (r2 * r2 - r1 * r1)
+    p = num / den
+    a2 = 3.0 * r1 * r2 * (p * (r1 + r2) - r1 * r2) / q
+    return p, a2
+
+
+def _lms_weighted_error(L: float, p: float, a2: float, ri: float, ro: float,
+                        n: int = 2001) -> float:
+    """Integral over [ri, ro] of the EXACT weighted tracking error squared.
+
+    wte(r) = tan(asin((r^2 + a2) / (2 r L)) - beta) / r, beta = asin(p / L)
+    (Jovanovic Eq. 10, with r^2 + 2LH - H^2 = r^2 + a2). Simpson's rule on n
+    points (n odd).
+    """
+    r = np.linspace(ri, ro, n)
+    beta = math.asin(p / L)
+    w = np.tan(np.arcsin((r * r + a2) / (2.0 * r * L)) - beta) / r
+    f = w * w
+    h = (ro - ri) / (n - 1)
+    return float(h / 3.0 * (f[0] + f[-1] + 4.0 * f[1:-1:2].sum()
+                            + 2.0 * f[2:-1:2].sum()))
+
+
+def lofgren_c_perfect(L: float, ri: float, ro: float) -> Tuple[float, float]:
+    """'Perfect' Löfgren C: numerical least-mean-squares optimum for length L.
+
+    Minimises _lms_weighted_error() over (p, a2) using the exact tracking
+    error, not Löfgren's approximation. This is the "Perfect" reference in
+    Jovanovic's Tables 1 and 3 (method after Dennes). The cost is nearly
+    quadratic in (p, a2), so Newton's method with finite-difference
+    derivatives, started from the closed-form 'Exact' solution, converges in
+    a few steps.
+
+    Returns:
+        (p, a2) as for lofgren_c_exact().
+    """
+    x = list(lofgren_c_exact(L, ri, ro))
+    e = (1e-3, 1e-1)  # finite-difference steps for p (mm) and a2 (mm^2)
+
+    def cost(dp: float = 0.0, da: float = 0.0) -> float:
+        """LMS cost at the current (p, a2) shifted by (dp, da)."""
+        return _lms_weighted_error(L, x[0] + dp, x[1] + da, ri, ro)
+
+    for _ in range(50):
+        f0 = cost()
+        fp0, fm0 = cost(e[0], 0), cost(-e[0], 0)
+        f0p, f0m = cost(0, e[1]), cost(0, -e[1])
+        g = np.array([(fp0 - fm0) / (2 * e[0]), (f0p - f0m) / (2 * e[1])])
+        hxy = (cost(e[0], e[1]) - cost(e[0], -e[1]) - cost(-e[0], e[1])
+               + cost(-e[0], -e[1])) / (4 * e[0] * e[1])
+        hess = np.array([[(fp0 - 2 * f0 + fm0) / e[0] ** 2, hxy],
+                         [hxy, (f0p - 2 * f0 + f0m) / e[1] ** 2]])
+        step = np.linalg.solve(hess, g)
+        x[0] -= float(step[0])
+        x[1] -= float(step[1])
+        if abs(step[0]) < 1e-9 and abs(step[1]) < 1e-7:
+            break
+    return x[0], x[1]
+
+
+def nulls_from_offset(p: float, a2: float) -> Tuple[float, float]:
+    """Null radii from linear offset p and a2 (Jovanovic Eq. 31):
+    R01/02 = p -/+ sqrt(p^2 - a2)."""
+    d = math.sqrt(p * p - a2)
+    return p - d, p + d
+
+
+def nulls_lofgren_c(d: float, ri: float, ro: float,
+                    method: str = "exact") -> Tuple[float, float]:
+    """Löfgren C null points for an arm mounted at P2S = d.
+
+    Jovanovic's formulas take the effective length L as input, but L itself
+    depends on the result: L^2 = d^2 + a2(L). Because a2 changes only very
+    slightly with L, simple fixed-point iteration converges in a few steps.
+
+    Args:
+        d: pivot-to-spindle distance, mm.
+        ri, ro: inner and outer groove radii, mm.
+        method: "exact" (closed form, Eqs. 27-31) or "perfect" (numerical
+            optimum of the exact tracking error).
+
+    Returns:
+        (n1, n2) with n1 < n2, mm.
+    """
+    solver = lofgren_c_exact if method == "exact" else lofgren_c_perfect
+    L = math.sqrt(d * d + 70.0 * 116.0)  # start near the usual null points
+    a2 = 0.0
+    for _ in range(100):
+        p, a2 = solver(L, ri, ro)
+        L_new = math.sqrt(d * d + a2)
+        if abs(L_new - L) < 1e-9:
+            L = L_new
+            break
+        L = L_new
+    p, a2 = solver(L, ri, ro)
+    return nulls_from_offset(p, a2)
+
+
 def solve_nulls(alignment: str, ri: float, ro: float,
                 custom: Optional[Sequence[float]] = None,
-                label: str = "") -> Alignment:
+                label: str = "", p2s: Optional[float] = None) -> Alignment:
     """Return the named null points for the chosen alignment.
 
     Args:
-        alignment: one of ALIGNMENTS ("baerwald" is an alias of "lofgren-a").
+        alignment: one of ALIGNMENTS ("baerwald" is an alias of "lofgren-a";
+            "lofgren-c-approx" is an alias of "lofgren-b").
         ri, ro: inner and outer groove radii, mm.
         custom: (n1, n2) for alignment "custom".
         label: optional display name for a custom alignment.
+        p2s: pivot-to-spindle distance, mm (required for Löfgren C, whose
+            null points depend on arm length).
 
     Raises:
-        ValueError: unknown alignment, or "custom" without null points.
+        ValueError: unknown alignment, missing p2s for Löfgren C, or
+            "custom" without null points.
     """
     if alignment in ("lofgren-a", "baerwald"):
         return Alignment("Löfgren A (Baerwald)", *nulls_lofgren_a(ri, ro))
-    if alignment == "lofgren-b":
-        return Alignment("Löfgren B", *nulls_lofgren_b(ri, ro))
+    if alignment in ("lofgren-b", "lofgren-c-approx"):
+        return Alignment("Löfgren B (approx. Löfgren C)",
+                         *nulls_lofgren_b(ri, ro))
+    if alignment in ("lofgren-c", "lofgren-c-perfect"):
+        if p2s is None:
+            raise ValueError("Löfgren C needs the P2S distance")
+        method = "perfect" if alignment == "lofgren-c-perfect" else "exact"
+        name = ("Löfgren C (Jovanovic, numerical optimum)" if method == "perfect"
+                else "Löfgren C (Jovanovic 2022)")
+        return Alignment(name, *nulls_lofgren_c(p2s, ri, ro, method))
     if alignment == "stevenson":
         return Alignment("Stevenson", *nulls_stevenson(ri, ro))
     if alignment == "custom":
@@ -806,7 +1017,8 @@ def build(args: argparse.Namespace) -> str:
         The path of the file written.
     """
     ri, ro, std_label = groove_radii(args)
-    al = solve_nulls(args.alignment, ri, ro, args.nulls, args.label)
+    al = solve_nulls(args.alignment, ri, ro, args.nulls, args.label,
+                     args.p2s)
     geo = solve_arm(args.p2s, al.n1, al.n2)
     rows = tracking_error_table(geo, al, ri, ro)
     print_report(al, geo, ri, ro, rows)
@@ -865,6 +1077,44 @@ def run_self_test() -> bool:
         checks.append((f"{solver.__name__}({std}) = {n1:.2f}/{n2:.2f} "
                        f"(published {e1}/{e2})",
                        near(n1, e1, tol) and near(n2, e2, tol)))
+
+    # Jovanovic (JAES 2022) Eq. 26, Tables 1 and 3: IEC radii, given arm length L.
+    # (L, H, beta, n1, n2) - "Exact" closed form, and "Perfect" numerical optimum
+    ri, ro = GROOVE_STANDARDS["iec"]
+    n1, n2 = nulls_lofgren_b(ri, ro)
+    checks.append((f"Eq. 26 approx. Löfgren C = {n1:.3f}/{n2:.3f} "
+                   "(paper 70.285/116.604)",
+                   near(n1, 70.285, 0.001) and near(n2, 116.604, 0.001)))
+    exact_tbl = [(220, 19.26, 24.97, 70.03, 115.73),
+                 (240, 17.54, 22.78, 70.05, 115.82),
+                 (260, 16.11, 20.95, 70.07, 115.88),
+                 (280, 14.91, 19.40, 70.09, 115.93),
+                 (300, 13.87, 18.07, 70.10, 115.97)]
+    perfect_tbl = [(220, 19.28, 24.99, 69.97, 115.91),
+                   (240, 17.56, 22.80, 70.01, 115.97),
+                   (260, 16.12, 20.96, 70.04, 116.00),
+                   (280, 14.91, 19.41, 70.05, 116.03),
+                   (300, 13.87, 18.07, 70.07, 116.05)]
+    for label, c_solver, tbl, ztol in (("Exact", lofgren_c_exact, exact_tbl, 0.006),
+                                     ("Perfect", lofgren_c_perfect,
+                                      perfect_tbl, 0.015)):
+        for arm, e_h, e_b, e_n1, e_n2 in tbl:
+            p, a2 = c_solver(arm, ri, ro)
+            h = arm - math.sqrt(arm * arm - a2)
+            b = math.degrees(math.asin(p / arm))
+            z1, z2 = nulls_from_offset(p, a2)
+            checks.append((f"Löfgren C {label} L={arm}: H {h:.2f} beta {b:.2f} "
+                           f"nulls {z1:.2f}/{z2:.2f} (paper {e_h}/{e_b}/"
+                           f"{e_n1}/{e_n2})",
+                           near(h, e_h, 0.006) and near(b, e_b, 0.006)
+                           and near(z1, e_n1, ztol) and near(z2, e_n2, ztol)))
+    for p2s in (200.0, 222.0, 300.0):  # P2S-based solve is self-consistent
+        z1, z2 = nulls_lofgren_c(p2s, ri, ro)
+        arm_l = math.sqrt(p2s * p2s + z1 * z2)
+        p, a2 = lofgren_c_exact(arm_l, ri, ro)
+        checks.append((f"Löfgren C P2S {p2s:g}: nulls {z1:.2f}/{z2:.2f} match "
+                       f"the optimum for L {arm_l:.2f}",
+                       near(z1 + z2, 2 * p, 1e-6) and near(z1 * z2, a2, 1e-4)))
 
     for d in (200.0, 222.0, 300.0):
         n1, n2 = nulls_lofgren_a(*GROOVE_STANDARDS["iec"])
@@ -941,6 +1191,8 @@ def validate_args(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None
         ap.error("--p2s is required (P2S = effective length - overhang)")
     if args.alignment == "baerwald":
         args.alignment = "lofgren-a"
+    if args.alignment == "lofgren-c-approx":
+        args.alignment = "lofgren-b"
     if (args.ri is None) != (args.ro is None):
         ap.error("--ri and --ro must be given together")
     if args.ri is not None and not 0 < args.ri < args.ro:
