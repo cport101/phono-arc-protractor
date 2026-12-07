@@ -100,7 +100,7 @@ You need **Python 3.8 or newer** and the **matplotlib** package. If you already 
 python -m pip install -r requirements.txt
 ```
 
-New to Python on Windows? Follow the step-by-step guide below.
+New to Python? There are step-by-step guides below for [Windows 11](#step-by-step-for-first-time-python-users-windows-11) and [macOS](#step-by-step-for-first-time-python-users-macos-macbook-pro).
 
 ### Step-by-step for first-time Python users (Windows 11)
 
@@ -179,6 +179,111 @@ Replace `222` with your own arm's pivot-to-spindle distance (P2S = tonearm effec
 | `No module named matplotlib` | Run step 4 again from the project folder. |
 | pip tries to *build* matplotlib and fails with compiler errors | Your Python version may be too new for matplotlib's ready-made packages. Install the previous version with `py install 3.14`, then use `py -3.14 -m pip install -r requirements.txt` and `py -3.14 arc_protractor.py …` |
 | `can't open file 'arc_protractor.py'` | Terminal isn't in the project folder. Use **Open in Terminal** from that folder, or `cd` into it. |
+
+### Step-by-step for first-time Python users (macOS, MacBook Pro)
+
+These steps are written for **macOS 27 Golden Gate**, which runs only on Apple-silicon Macs (M1 and later). They also work on recent earlier macOS versions.
+
+#### 1. Open Terminal
+
+Terminal is the Mac's command window. To open it, use either of these:
+
+- Press **⌘ Command + Space** to open Spotlight, type **Terminal**, and press **Return**.
+- Or, in **Finder**, open **Applications → Utilities** and double-click **Terminal**.
+
+To keep it handy, right-click its icon in the Dock and choose **Options → Keep in Dock**.
+
+#### 2. Install or update Python
+
+macOS does not include an up-to-date Python. If you type `python3` before installing one, macOS may offer to install Apple's "command line developer tools". Those tools include an older Python. Instead, install the current version from python.org, using **one** of these options:
+
+- **Option A: python.org (recommended for first-time users).**
+  1. Go to <https://www.python.org/downloads/macos/> and download the latest **Python 3** "macOS 64-bit universal2 installer" (`.pkg`).
+  2. Double-click the downloaded file and follow the installer.
+  3. When it finishes, Finder opens the new **Applications → Python 3.x** folder. Double-click **Install Certificates.command** in that folder. This lets pip download packages securely.
+  4. To update Python later, download and run the newer installer the same way.
+- **Option B: Homebrew (for people who already use it).** Run `brew install python`, and later `brew upgrade python` to update. Homebrew's Python doesn't allow `pip install` into the system-wide Python, so use a virtual environment for this project. It's shown in step 4 below.
+
+**Close Terminal and open it again**, then check the version:
+
+```bash
+python3 --version
+```
+
+You should see `Python 3.x.y`. Any version from 3.8 up works. On a Mac, always type **`python3`**, not `python`.
+
+#### 3. pip (the package installer) is already included
+
+pip comes with Python. Check it with:
+
+```bash
+python3 -m pip --version
+```
+
+If it's missing, run `python3 -m ensurepip --upgrade`. More help: <https://pip.pypa.io/en/stable/installation/>.
+
+#### 4. Get the project and install matplotlib
+
+**Get the project.** Use either option:
+
+- **Download:** on this project's GitHub page, click **Code → Download ZIP**. Safari unzips it into your **Downloads** folder.
+- **Git:** run `git clone https://github.com/cport101/phono-arc-protractor.git`. If git isn't installed yet, macOS offers to install it the first time you type `git`.
+
+**Open Terminal in the project folder.** Use either option:
+
+- Type `cd ` (with a space after it), drag the `phono-arc-protractor` folder from Finder into the Terminal window, and press **Return**.
+- Or, in Finder, right-click the folder and choose **Services → New Terminal at Folder**. If you don't see it, turn it on in **System Settings → Keyboard → Keyboard Shortcuts → Services → Files and Folders**.
+
+**Install matplotlib.** With the python.org installer:
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+With Homebrew, create a virtual environment first:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # repeat this line each time you open a new Terminal
+python -m pip install -r requirements.txt
+```
+
+#### 5. Make your protractor
+
+```bash
+python3 arc_protractor.py --p2s 222 --alignment lofgren-a --title "My arm"
+```
+
+Replace `222` with your arm's P2S (see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance)). The script prints the file name when it finishes, for example `Wrote arc_protractor_lofgren-a_iec_P2S222mm_letter.pdf`. The file is saved in the folder Terminal is in, which is the project folder.
+
+#### 6. See and examine the output
+
+- **Open the PDF in Preview** straight from Terminal:
+  ```bash
+  open arc_protractor_lofgren-a_iec_P2S222mm_letter.pdf
+  ```
+  Type `open arc` and press **Tab**, and Terminal completes the file name for you.
+- **Show the folder in Finder:**
+  ```bash
+  open .
+  ```
+  In Finder, select the file and press **Space** for a quick look, or double-click it to open it in Preview. Use **⌘ +** to zoom in on the grids.
+- **SVG output** (`--format svg`) opens in a browser:
+  ```bash
+  open -a Safari arc_protractor_lofgren-a_iec_P2S222mm_letter.svg
+  ```
+- **Printing from Preview:** choose **File → Print**, and under **Scale** choose **100%**, not "Scale to Fit". Then follow [Printing accurately](#printing-accurately).
+
+#### Troubleshooting (macOS)
+
+| Problem | Fix |
+|---|---|
+| `command not found: python` | Use `python3` instead of `python`. |
+| `error: externally-managed-environment` when installing | You're using Homebrew's Python. Use the virtual-environment commands in step 4. |
+| `SSL: CERTIFICATE_VERIFY_FAILED` | Run **Install Certificates.command** from **Applications → Python 3.x**. |
+| `No module named matplotlib` | Run the install command in step 4 again from the project folder. With Homebrew, run `source .venv/bin/activate` first. |
+| `can't open file 'arc_protractor.py'` | Terminal isn't in the project folder. `cd` into it as shown in step 4. |
+| pip tries to *build* matplotlib and fails | Your Python may be too new for matplotlib's ready-made packages. Install the previous Python 3 release from python.org and use it instead. |
 
 ## Finding your P2S (pivot-to-spindle distance)
 
@@ -261,6 +366,39 @@ Tracking error  :
 3. If a ruler is off (for example it measures 99.4 mm), generate the sheet again with `--measured-x 99.4` (and/or `--measured-y`) and print again.
 4. As a final check, measure the caliper distances printed on the sheet (spindle centre → null dots). These are the distances that matter for alignment.
 5. Use heavy paper or card if you can, and cut the spindle hole cleanly so the sheet sits centred without play.
+
+### Printer resolution: is 600 dpi enough?
+
+**Yes. A 600 × 600 dpi laser printer is enough. 1200 × 1200 dpi isn't necessary.** Print resolution is far from the main limit on accuracy. The printer's overall scale, the paper and your own eye matter much more:
+
+| Source of error | Typical size |
+|---|---|
+| One dot at 600 dpi | 0.042 mm |
+| One dot at 1200 dpi | 0.021 mm |
+| Thinnest lines on the sheet (0.25 pt) | 0.09 mm, about 2 dots wide at 600 dpi |
+| Printer scale error (paper feed, "shrink to fit", drum or roller wear) | commonly 0.3–1 %, which is 0.4–1.2 mm at null 2 (about 120 mm from the spindle) |
+| Paper stretching or shrinking with humidity | about 0.1–0.2 %, so 0.1–0.2 mm over 120 mm |
+| Placing a stylus tip on a dot by eye, even with a magnifier | about 0.1–0.2 mm |
+| Squaring a cartridge body to the grid by eye | about 0.25–0.5° |
+
+- **Angles:** a 32 mm grid line that's off by one dot is tilted by about 0.08° at 600 dpi, or 0.04° at 1200 dpi. Both are far finer than you can judge by eye.
+- **Positions:** the null points come out within a dot or two (0.04–0.08 mm) at 600 dpi. For comparison, Löfgren C's "Exact" and "Perfect" null points differ by about 0.15 mm, and that difference is already treated as negligible.
+
+At 1200 dpi the fine lines look sharper, but the alignment is no more accurate. What actually decides accuracy:
+
+1. **Scale correction** (steps 2–4 above). This matters roughly ten times more than dpi.
+2. **Print settings:** best quality, with toner-save or draft mode off, so the thin grid lines print solid.
+3. **Paper:** a laser printer on heavier paper or card (160 g/m² or more) is ideal. Inkjet ink can make paper wrinkle and stretch slightly, so let an inkjet print dry flat before measuring.
+4. **The spindle hole:** it has to be a snug fit. A hole 0.5 mm oversize lets the whole protractor shift by that much.
+
+**Monochrome laser printers that give good results** (recommended by the project author):
+
+| Printer | Resolution (manufacturer's specification) | Notes |
+|---|---|---|
+| **HP LaserJet M110w** | up to 600 × 600 dpi (HP FastRes 600) | Small, low-cost current model with Wi-Fi and Apple AirPrint. 2 mm print margins, so the whole sheet prints. |
+| **HP LaserJet Pro 400 (M401 series)**, refurbished | up to 1200 × 1200 dpi (HP FastRes 1200 / ProRes 1200) | Discontinued, but widely available refurbished. Sturdy office printer with a straighter paper path for card. |
+
+Whichever printer you use, do the ruler and caliper checks on the first print.
 
 ## How to use the protractor
 

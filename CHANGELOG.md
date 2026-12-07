@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.1] - 2026-12-07
+
+### Added
+- README section "Printer resolution: is 600 dpi enough?": an error budget showing 600 dpi is sufficient, what matters more, and two suitable monochrome laser printers (HP LaserJet M110w, 600 × 600 dpi; HP LaserJet Pro 400 M401, 1200 × 1200 dpi, refurbished).
+- README step-by-step guide for macOS (MacBook Pro, macOS 27 Golden Gate): opening Terminal, installing and updating Python (python.org or Homebrew), pip, running the script, and opening the PDF/SVG output in Preview, Finder Quick Look or Safari.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
