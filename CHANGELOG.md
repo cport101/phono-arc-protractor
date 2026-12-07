@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.0] - 2026-12-07
+
+### Added
+- New row in the tracking-error table (on the sheet and in the terminal report), "IG − 5 mm": the tracking error 5 mm inside the chosen inner-groove radius, to show the risk on deep-cut sides.
+- README section "Real records vs the textbook groove range": alignments are only optimal for the groove range they assume. It covers deep-cut and short sides, gives a distortion table inside the inner groove, and explains how to measure your records and use `--standard din`, `--alignment stevenson` or `--ri`. Suggested by cport101.
+- The same note in the script header's geometry section.
+
+### Changed
+- The Löfgren C advice in the README no longer assumes that records have no music in the last few millimetres.
+- On-sheet instructions moved down slightly to make room for the new table row.
+
 ## [1.4.1] - 2026-12-07
 
 ### Added

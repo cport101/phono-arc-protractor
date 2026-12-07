@@ -61,7 +61,7 @@ Löfgren never solved Löfgren C exactly. The null points of 70.29 / 116.60 mm u
 - They **shift slightly with arm length**. That's why this script calculates them for your arm's P2S instead of using fixed values.
 - The well-known "Löfgren B" null points are really an approximate Löfgren C. (Dennes' true Löfgren B is the best overhang for a fixed, non-adjustable offset angle. This script doesn't implement it.)
 
-**Why you might want it:** if you would rather have lower distortion across most of the playing surface than the lowest worst case, choose Löfgren C. Most records have little or no music in the last few millimetres, which is where Löfgren C is weakest. If you already use a "Löfgren B" protractor, `lofgren-c` gives you the more accurate version of the same alignment. The difference is a few tenths of a millimetre at the null points: small, but within what a careful setup can resolve.
+**Why you might want it:** if you would rather have lower distortion across most of the playing surface than the lowest worst case, choose Löfgren C. Löfgren C is weakest in the last few millimetres of a side, so it suits records whose music ends comfortably outside the inner-groove radius. See [Real records vs the textbook groove range](#real-records-vs-the-textbook-groove-range) before choosing it for long, deep-cut sides. If you already use a "Löfgren B" protractor, `lofgren-c` gives you the more accurate version of the same alignment. The difference is a few tenths of a millimetre at the null points: small, but within what a careful setup can resolve.
 
 The script offers three versions:
 
@@ -79,6 +79,32 @@ How the Löfgren C null points change with P2S (IEC groove radii):
 | 222 mm | 70.05 / 115.82 mm | 70.01 / 115.97 mm |
 | 250 mm | 70.08 / 115.90 mm | 70.04 / 116.01 mm |
 | 300 mm | 70.10 / 115.99 mm | 70.08 / 116.07 mm |
+
+### Real records vs the textbook groove range
+
+Every alignment here is "optimal" only for the groove range it's calculated for: the IEC (60.325–146.05 mm) or DIN (57.5–146.05 mm) inner- and outer-groove radii, or your own `--ri` / `--ro`. The outer groove is close to a given. The inner end is not.
+
+- **Deep-cut sides.** Some sides go deeper than the standard: to fit extra running time, especially on long sides, the cutting engineer can let the **modulated** groove (the part carrying music) run inside the nominal IEC or DIN inner-groove radius. The silent lead-out spiral after the music doesn't matter. What matters is where the last music groove sits.
+- **Short sides.** Many sides end well outside the inner-groove radius, at 65–70 mm or more, so an alignment designed for 60.3 mm spends its accuracy on grooves that are never played.
+
+Inside the design range, distortion climbs fast. Tracking error is weighted by 1/r, and the inner grooves already have the most tracing distortion (the groove passes under the stylus more slowly there), so the two effects add up, often during a side's loudest passage. For a 222 mm P2S arm at 10 cm/s recorded velocity on 33⅓:
+
+| Alignment (designed for) | at IEC inner groove, 60.3 mm | 57.5 mm | 55 mm | 52.5 mm |
+|---|---|---|---|---|
+| Löfgren A / Baerwald (IEC) | 0.62 % | 1.06 % | 1.57 % | 2.20 % |
+| Löfgren C (IEC) | 0.97 % | 1.45 % | 1.98 % | 2.65 % |
+| Stevenson (IEC) | 0.00 % | 0.33 % | 0.72 % | 1.20 % |
+| Löfgren A (DIN, 57.5 mm) | 0.29 % | 0.68 % | 1.12 % | 1.68 % |
+
+If the music ends just 5 mm deeper than planned, Baerwald's end-of-side distortion more than doubles. Löfgren C is affected most, because its weakness is already at the end of the side.
+
+**What to do:**
+
+1. **Measure your own records.** On the sides you play most, measure from the spindle centre to the last music groove. The music usually ends where the groove spacing and shine change into the wider lead-out spiral.
+2. **Choose the groove range to match:**
+   - Deep-cut sides (music inside about 60 mm): use `--standard din`, or `--alignment stevenson`, or give the measured radius with `--ri`, for example `--ri 56`.
+   - Sides ending well outside 60 mm: a larger `--ri` (for example `--ri 65`) concentrates accuracy where the music actually is.
+3. **Check the sheet.** The tracking-error table (on the sheet and in the terminal) has a row **"IG − 5 mm"**, showing the tracking error 5 mm inside the inner groove you chose. It's the first number to look at if your records are cut deep.
 
 ## Verified null points
 

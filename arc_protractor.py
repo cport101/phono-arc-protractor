@@ -48,7 +48,7 @@ Program flow (pseudo-code)
                           stevenson : n1 = ri ; bisection for n2
                           custom    : user's --nulls
         geo          <- solve_arm(P2S, n1, n2)    # exact L, overhang, offset
-        table        <- tracking errors at ri, n1, mid, n2, ro
+        table        <- tracking errors at ri-5, ri, n1, mid, n2, ro
         print_report(name, geo, table)            # terminal summary
 
         sheet <- new page (paper size in mm; x/y pre-scaled by printer calibration)
@@ -118,6 +118,16 @@ arm's P2S. Two variants are provided:
   * lofgren-c-perfect - the true optimum, found numerically from the exact
                         tracking-error expression (the paper's "Perfect")
 
+Real records vs the textbook groove range: every alignment above is optimal
+only for the groove range it is given (--standard or --ri/--ro). The outer
+groove is close to fixed, but the last MODULATED groove varies from record
+to record: long sides are sometimes cut inside the nominal IEC/DIN inner
+radius, while short sides often end well outside it. Distortion rises
+quickly inside the design range (the error is weighted by 1/r), so the sheet
+and report include a row at DEEP_CUT_MARGIN inside the inner groove. Use
+--standard din, --alignment stevenson or --ri <measured radius> for
+deep-cut records.
+
 Given P2S = D and nulls n1, n2, the arm geometry is solved EXACTLY:
 
     effective length  L        = sqrt(D^2 + n1*n2)
@@ -155,7 +165,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 import argparse
 import math
@@ -214,6 +224,7 @@ LINE_STEP = 4.5  # line spacing in the tables, mm
 ARC_STEPS = 400  # segments used to draw the stylus arc
 EXT_STEPS = 200  # segments used to draw the dashed arc extension
 ARC_MARGIN = 5.0  # arc drawn this far beyond inner/outer groove, mm
+DEEP_CUT_MARGIN = 5.0  # extra table row: this far inside the inner groove, mm
 GAUGE_HALF = 10.0  # half-length of overhang-gauge lines, mm
 
 
@@ -625,9 +636,15 @@ def stylus_xy(r: float, d: float, L: float, hand: int = 1) -> Point:
 
 def tracking_error_table(geo: ArmGeometry, al: Alignment, ri: float,
                          ro: float) -> List[ErrorRow]:
-    """Tracking error at the inner groove, both nulls, the peak between them
-    (at the harmonic mean 2*n1*n2/(n1+n2)) and the outer groove."""
-    points = (("Inner groove", ri), ("Null 1", al.n1),
+    """Tracking error at DEEP_CUT_MARGIN inside the inner groove, the inner
+    groove, both nulls, the peak between them (at the harmonic mean
+    2*n1*n2/(n1+n2)) and the outer groove.
+
+    The first row shows the risk if a record's music runs inside the assumed
+    inner-groove radius (deep-cut sides); see the module docstring.
+    """
+    points = ((f"IG − {DEEP_CUT_MARGIN:g} mm", ri - DEEP_CUT_MARGIN),
+              ("Inner groove", ri), ("Null 1", al.n1),
               ("Between nulls", 2 * al.n1 * al.n2 / (al.n1 + al.n2)),
               ("Null 2", al.n2), ("Outer groove", ro))
     rows = []
@@ -1081,7 +1098,7 @@ def draw_instructions(sh: Sheet, measured_x: float, measured_y: float) -> None:
         "square the cartridge body to the grid (offset/zenith).",
     ]
     for i, n in enumerate(notes):
-        sh.text(RIGHT_COLUMN_X, 82 - 4.2 * i, n, size=6)
+        sh.text(RIGHT_COLUMN_X, 79.0 - 4.1 * i, n, size=6)
 
 
 def draw_watermark(sh: Sheet, text: str) -> None:
