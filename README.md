@@ -27,6 +27,8 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
   - caliper distances to measure: spindle → null 1, spindle → null 2, null 1 → null 2, and spindle → overhang line
 - **Printer correction:** measure the rulers on a test print and pass `--measured-x` / `--measured-y`; the next print is scaled to cancel the error
 - **Quick overhang gauge:** the stylus arc continues (dashed) to the pivot–spindle axis, where it crosses three short lines at the calculated overhang (bold) and ±1 mm, for a fast first setting before the fine alignment at the nulls
+- **Cut lines:** two dash-dot **✂ CUT HERE** lines separate the protractor from the printed notes, so it lies flat on the platter. One runs just below the header. The other runs above the tables, then curves up outside the alignment grids to the edge of the page.
+- **Identification on the cut-out part:** your `--title` (for example the arm name) and the alignment name are repeated in small print beside the pivot arrow, so the protractor still says what it is once the header is cut off
 - Letter or A4 paper, right- or left-hand arms, PDF or SVG output
 
 ## Choosing an alignment
@@ -244,7 +246,8 @@ Tracking error  :
 | `--measured-x` | `100` | Measured length of the horizontal 100 mm ruler on a test print |
 | `--measured-y` | `100` | Measured length of the vertical 100 mm ruler on a test print |
 | `--grid-half` | `16` | Half-size of each null-point grid, mm |
-| `--title` | | Free text printed on the sheet (for example arm and cartridge) |
+| `--title` | | Free text, for example arm and cartridge. Printed in the header, and in small print on the cut-out protractor. |
+| `--no-cut-lines` | off | Leave out the two CUT HERE lines |
 | `--watermark` | | Diagonal watermark text, for example `"DO NOT USE: EXAMPLE ONLY"` (used for the demo sheet in `examples/`) |
 | `--format` | `pdf` | `pdf` or `svg` |
 | `-o`, `--output` | auto | Output file name |
@@ -262,7 +265,7 @@ Tracking error  :
 ## How to use the protractor
 
 1. **Set P2S first.** The protractor assumes the arm is mounted at the P2S you entered (P2S = tonearm effective length − overhang, from the arm's spec sheet).
-2. Put the sheet on the platter over the spindle.
+2. Cut along both **✂ CUT HERE** lines and cut out the spindle hole. Keep the lower part of the sheet for the scale checks and notes. Put the protractor on the platter over the spindle.
 3. **Quick overhang (ballpark):** turn the sheet so the dashed axis line points straight at the arm pivot. Swing the arm in until the stylus is over the axis just beyond the spindle, and slide the cartridge in the headshell slots until the stylus tip sits on the bold **OVERHANG** line. The thin lines on either side are ±1 mm.
 4. **Overhang (fine):** lower the stylus onto the arc and swing the arm. Rotate the sheet about the spindle and slide the cartridge in the headshell slots until the stylus follows the arc at both ends (the IG and OG marks).
 5. **Offset / zenith:** place the stylus on each null dot. Set the cantilever along the bold tangent line and square the cartridge body to the grid. Repeat at both nulls until both are right without further adjustment.
@@ -311,7 +314,7 @@ tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 | Löfgren C | `lofgren_c_exact` (Eqs. 27–28), `lofgren_c_perfect` (numerical), `nulls_from_offset` (Eq. 31), `nulls_lofgren_c` (solves L from P2S) |
 | Exact arm geometry | `arm_geometry` / `solve_arm`, `tracking_error_deg`, `stylus_xy`, `tracking_error_table` |
 | Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
-| Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, rulers, card, tables, watermark … |
+| Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, rulers, card, tables, watermark … |
 | Orchestration | `build()`: solve → report → draw → save |
 | Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, zero error at the nulls, arc/overhang consistency, P2S = L − overhang |
 | Command line | `parse_args`, `validate_args`, `main` (returns an exit code) |

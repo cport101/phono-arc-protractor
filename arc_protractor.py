@@ -65,7 +65,10 @@ Program flow (pseudo-code)
             header (alignment, standard, arm hand, geometry numbers)
             caliper-check distances + tracking-error table
             100 mm horizontal and vertical rulers, ID-1 card outline
-            instructions, optional watermark
+            instructions
+            two CUT HERE lines (below header; above the tables, curving
+              outside the grids), small title + alignment in the cut-out area
+            optional watermark
         save PDF/SVG at exact page size
 
 Geometry
@@ -152,7 +155,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import argparse
 import math
@@ -759,15 +762,124 @@ def draw_overhang_gauge(sh: Sheet, overhang: float) -> None:
             size=5.8, ha="center", va="top", weight="bold")
 
 
-def draw_pivot_arrow(sh: Sheet, p2s: float) -> None:
-    """Dashed arrow from the spindle toward the arm pivot, labelled with P2S."""
+def draw_pivot_arrow(sh: Sheet, p2s: float, title: str = "",
+                     alignment_name: str = "") -> None:
+    """Dashed arrow from the spindle toward the arm pivot, labelled with P2S.
+
+    Below the label, a small-font identification block (the --title text, if
+    given, and the alignment name) so the protractor still says which setup
+    it belongs to after the header has been cut off.
+    """
     arr_len = min(p2s, sh.height - sh.sy - 42)  # stop short of the header
     sh.ax.add_patch(FancyArrowPatch((sh.sx, sh.sy), (sh.sx, sh.sy + arr_len),
                                     arrowstyle="-|>", mutation_scale=8, lw=THIN,
                                     color=INK, linestyle=(0, (4, 3))))
-    sh.text(sh.sx + 2 * sh.hand, sh.sy + arr_len - 4,
-            f"toward arm pivot\nP2S = {p2s:.2f} mm", size=6, ha=sh.side_ha,
-            va="top")
+    lx, ly = sh.sx + 2 * sh.hand, sh.sy + arr_len - 4
+    sh.text(lx, ly, f"toward arm pivot\nP2S = {p2s:.2f} mm", size=6,
+            ha=sh.side_ha, va="top")
+    ident = "\n".join(t for t in (title, alignment_name) if t)
+    if ident:
+        sh.text(lx, ly - 8, ident, size=5.5, ha=sh.side_ha, va="top",
+                weight="bold")
+
+
+# ----------------------------------------------------------------------------
+# Drawing: cut lines
+# ----------------------------------------------------------------------------
+CUT_DASH = (0, (5, 2, 1, 2))  # dash-dot pattern for cut lines
+TOP_CUT_DROP = 34.0  # top cut line: this far below the top of the page, mm
+BOTTOM_CUT_Y = TABLE_Y + 5.0  # bottom cut line height above the tables, mm
+CUT_CLEARANCE = 7.0  # extra room beyond the null grids' outer edge, mm
+
+
+def _cut_label(sh: Sheet, x: float, y: float, rotation: float = 0.0) -> None:
+    """'✂ CUT HERE' label sitting on a cut line, with a white background."""
+    sh.ax.text(x, y, "✂ CUT HERE", fontsize=6.5, color=INK, ha="center",
+               va="center", rotation=rotation, rotation_mode="anchor",
+               bbox=dict(boxstyle="square,pad=0.15", fc="white", ec="none"),
+               zorder=20)
+
+
+def _grid_reach(geo: ArmGeometry, al: Alignment,
+                half: int) -> Tuple[float, float]:
+    """How far the null-point grids extend (corners and crosshair ends).
+
+    Returns:
+        (largest distance from the pivot, lowest geometry y), both mm.
+
+    The grids are square to the GROOVE, not to the arm, so they are turned
+    by the offset angle relative to the arc; their outer corners therefore
+    reach further from the pivot than half the grid size.
+    """
+    d, L = geo.p2s, geo.effective_length
+    reach, low = L, 0.0
+    for r in (al.n1, al.n2):
+        x, y = stylus_xy(r, d, L)
+        rx, ry = x / r, y / r
+        tx, ty = -ry, rx
+        offsets = [(a * half, b * half) for a in (-1, 1) for b in (-1, 1)]
+        offsets += [(half + 4, 0), (-(half + 4), 0), (0, half + 2),
+                    (0, -(half + 2))]  # (along tangent, along radius)
+        for ot, orad in offsets:
+            px, py = x + tx * ot + rx * orad, y + ty * ot + ry * orad
+            reach = max(reach, math.hypot(px, py - d))
+            low = min(low, py)
+    return reach, low
+
+
+def draw_cut_lines(sh: Sheet, geo: ArmGeometry, al: Alignment,
+                   grid_half: int) -> None:
+    """Two dash-dot 'CUT HERE' lines that separate the protractor itself from
+    the printed notes, so it lies flat on the platter.
+
+    * Top line: straight across, just below the header text.
+    * Bottom line: straight across just above the caliper/tracking tables,
+      until it meets a curve that runs parallel to the stylus arc, outside
+      the alignment grids (CUT_CLEARANCE beyond the grids' furthest point from
+      the pivot; see _grid_reach()). The curve then rises to the edge of the
+      page on the stylus side.
+    """
+    W = sh.width
+    # Top cut line
+    y_top = sh.height - TOP_CUT_DROP
+    sh.line((0, y_top), (W, y_top), THIN, linestyle=CUT_DASH)
+    _cut_label(sh, W * 0.62, y_top)
+
+    # Bottom cut line. Geometry coordinates: pivot at (0, d).
+    d, L, hand = geo.p2s, geo.effective_length, sh.hand
+    reach, low = _grid_reach(geo, al, grid_half)
+    rc = reach + CUT_CLEARANCE
+    # flat part (geometry coordinates): normally BOTTOM_CUT_Y, but lower if a
+    # very large grid would otherwise be cut through
+    y_flat = min(BOTTOM_CUT_Y - sh.sy, low - 2.0)
+    y_flat_sheet = sh.sy + y_flat
+    if y_flat_sheet < TABLE_Y + 3.0:
+        print("warning: the null-point grids reach into the notes area; the "
+              "lower CUT HERE line overlaps the tables. Use a smaller "
+              "--grid-half.", file=sys.stderr)
+    x_join = math.sqrt(max(rc * rc - (d - y_flat) ** 2, 0.0))
+    # page edge on the stylus side, in geometry x (always positive)
+    x_edge = (W - sh.sx) if hand > 0 else sh.sx
+    x_edge = max(x_edge, x_join)
+    flat_start = 0.0 if hand > 0 else W
+    pts: List[Point] = [(flat_start, y_flat_sheet),
+                        sh.to_sheet(hand * x_join, y_flat)]
+    steps = 120
+    for i in range(1, steps + 1):
+        x = x_join + (x_edge - x_join) * i / steps
+        pts.append(sh.to_sheet(hand * x, d - math.sqrt(rc * rc - x * x)))
+    sh.polyline(pts, THIN, linestyle=CUT_DASH)
+    # label on the flat part, between the page edge and the join
+    _cut_label(sh, (flat_start + pts[1][0]) / 2.0, y_flat_sheet)
+    # second label on the curve, two thirds of the way along, along its slope
+    i = 2 * len(pts) // 3
+    (x0, y0), (x1, y1) = pts[i - 1], pts[i + 1]
+    ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
+    if ang > 90:
+        ang -= 180
+    elif ang < -90:
+        ang += 180
+    _cut_label(sh, pts[i][0], pts[i][1], ang)
 
 
 def draw_groove_reference_arcs(sh: Sheet, geo: ArmGeometry, ri: float,
@@ -959,14 +1071,14 @@ def draw_instructions(sh: Sheet, measured_x: float, measured_y: float) -> None:
         "If off, re-run with --measured-x / --measured-y.",
         f"Settings: x-cal {measured_x:.2f}  y-cal {measured_y:.2f}",
         "",
-        "Use: set P2S first. Cut out spindle hole. Quick",
-        "start: point the dashed axis at the pivot, swing",
-        "the stylus over the spindle onto the bold OVERHANG",
-        "line. Then rotate the sheet so the stylus tracks",
-        "the arc at both ends (adjust overhang in the",
-        "headshell slots). Then at each null set the",
-        "cantilever on the bold tangent line and square",
-        "the cartridge body to the grid (offset/zenith).",
+        "Use: set P2S first. Cut along both CUT HERE lines",
+        "and cut out the spindle hole. Quick start: point",
+        "the dashed axis at the pivot, swing the stylus over",
+        "the spindle onto the bold OVERHANG line. Then rotate",
+        "the sheet so the stylus tracks the arc at both ends",
+        "(adjust overhang in the headshell slots). At each",
+        "null set the cantilever on the bold tangent line and",
+        "square the cartridge body to the grid (offset/zenith).",
     ]
     for i, n in enumerate(notes):
         sh.text(RIGHT_COLUMN_X, 82 - 4.2 * i, n, size=6)
@@ -1029,7 +1141,7 @@ def build(args: argparse.Namespace) -> str:
     # Drawing order matters only where items overlap (later is on top).
     draw_spindle(sh)
     draw_overhang_gauge(sh, geo.overhang)
-    draw_pivot_arrow(sh, geo.p2s)
+    draw_pivot_arrow(sh, geo.p2s, args.title, al.name)
     draw_groove_reference_arcs(sh, geo, ri, ro)
     draw_stylus_arc(sh, geo, ri, ro)
     draw_arc_ticks(sh, geo, ri, ro)
@@ -1040,6 +1152,8 @@ def build(args: argparse.Namespace) -> str:
     draw_ruler_v(sh, sh.width - 18, 14)
     draw_card_outline(sh)
     draw_instructions(sh, args.measured_x, args.measured_y)
+    if not args.no_cut_lines:
+        draw_cut_lines(sh, geo, al, args.grid_half)
     if args.watermark:
         draw_watermark(sh, args.watermark)
 
@@ -1174,6 +1288,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--grid-half", type=int, default=16,
                     help="half-size of null-point grids, mm (even number)")
     ap.add_argument("--title", default="", help="free text, e.g. arm/cartridge")
+    ap.add_argument("--no-cut-lines", action="store_true",
+                    help="leave out the two 'CUT HERE' lines")
     ap.add_argument("--watermark", default="",
                     help='diagonal watermark text, e.g. "DO NOT USE: EXAMPLE ONLY"')
     ap.add_argument("--format", default="pdf", choices=["pdf", "svg"])

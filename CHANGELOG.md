@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.0] - 2026-12-07
+
+### Added
+- Two dash-dot "✂ CUT HERE" lines: one below the header, and one above the tables that curves up outside the alignment grids to the edge of the page. The curve's clearance is calculated from the grids' actual corners, which are turned by the offset angle. If an oversized `--grid-half` would push the line into the tables, the script prints a warning.
+- `--title` text and the alignment name are repeated in small print beside the pivot arrow, inside the cut-out protractor.
+- `--no-cut-lines` option.
+
+### Changed
+- The on-sheet instructions and README usage steps now include cutting along the CUT HERE lines.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added
