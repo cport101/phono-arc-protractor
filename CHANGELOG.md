@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0] - 2026-12-08
+
+### Added
+- UNI-DIN alignment (`--alignment uni-din`), Dietrich Brakemeier / Acoustical Systems, with fixed null points 63.3 / 112.5 mm.
+- `--alignment uni-din-alt` for the 63.49 / 109.52 mm values also quoted for UNI-DIN.
+- README section "What UNI-DIN is": its design goals, a comparison with Baerwald, why you might or might not choose it, and the two sets of null points with their Löfgren A equivalents. UNI-DIN rows added to the alignment and deep-cut comparison tables.
+- Script header section on UNI-DIN.
+- Self-test checks for the P2S 215 mm worked example (L 230.97, overhang 15.97, offset 22.37°) and for both null-point sets' Löfgren A equivalents (31 checks in total).
+
 ## [1.5.0] - 2026-12-07
 
 ### Added

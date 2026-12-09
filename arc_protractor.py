@@ -46,6 +46,7 @@ Program flow (pseudo-code)
                           lofgren-c-perfect : same loop, but (p, a2) from a
                                       Newton minimisation of the exact error
                           stevenson : n1 = ri ; bisection for n2
+                          uni-din   : fixed 63.3 / 112.5 (alt 63.49 / 109.52)
                           custom    : user's --nulls
         geo          <- solve_arm(P2S, n1, n2)    # exact L, overhang, offset
         table        <- tracking errors at ri-5, ri, n1, mid, n2, ro
@@ -92,6 +93,10 @@ inner and outer groove radii, not on arm length:
                whole side is as low as possible (see below)
   * stevenson  - inner null placed at the innermost groove; lowest distortion
                at the end of the side
+  * uni-din    - Dietrich Brakemeier's (Acoustical Systems) fixed null points
+               63.3/112.5 mm: lower distortion over the inner two-thirds of
+               the side, paid for at the start of the side (see below);
+               uni-din-alt uses the 63.49/109.52 mm values also quoted
   * custom     - your own null points via --nulls N1 N2
 
 What Löfgren C is, and why you might choose it
@@ -117,6 +122,32 @@ arm's P2S. Two variants are provided:
                         about 0.02 mm / 0.02 degrees of the true optimum
   * lofgren-c-perfect - the true optimum, found numerically from the exact
                         tracking-error expression (the paper's "Perfect")
+
+What UNI-DIN is, and why you might choose it
+--------------------------------------------
+UNI-DIN was devised by Dietrich Brakemeier of Acoustical Systems (maker of
+the SMARTractor and UNI-Protractor). It is not derived from a published
+optimisation criterion: it is a pair of fixed null points chosen to put the
+lowest distortion where the stylus has the hardest job - the inner grooves,
+where the groove passes the stylus most slowly and wavelengths are shortest
+- and to make distortion rise more gently either side of the nulls. The
+price is more tracking error at the start of the side, where the groove
+speed is about 2.4x higher, so the same angle causes less distortion there.
+The arm geometry follows exactly from the null points like any other
+alignment: L = sqrt(P2S^2 + n1*n2), offset = asin((n1+n2)/(2L)).
+
+Two sets of null points circulate, and Brakemeier has not published his
+derivation:
+  * uni-din     - 63.3 / 112.5 mm, the values used by most protractor makers
+  * uni-din-alt - 63.49 / 109.52 mm, quoted in a forum post attributed to
+                  the designer
+Any pair of null points equals Löfgren A for SOME pair of groove radii:
+63.3 / 112.5 corresponds to 58.04 / 134.08 mm, and 63.49 / 109.52 to
+58.41 / 128.87 mm (often rounded to "58.4 / 129"). In other words UNI-DIN
+designs for a groove band that ends about 2 mm deeper than IEC and stops
+well short of the outer edge.
+Because the null points are fixed, --standard and --ri/--ro do not change
+them; they only move the IG/OG marks and the tracking-error table.
 
 Real records vs the textbook groove range: every alignment above is optimal
 only for the groove range it is given (--standard or --ri/--ro). The outer
@@ -165,7 +196,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 import argparse
 import math
@@ -201,7 +232,13 @@ PAPER = {
 }
 
 ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-b", "lofgren-c-approx",
-              "lofgren-c", "lofgren-c-perfect", "stevenson", "custom")
+              "lofgren-c", "lofgren-c-perfect", "stevenson", "uni-din",
+              "uni-din-alt", "custom")
+
+#: UNI-DIN null points (mm), Dietrich Brakemeier / Acoustical Systems.
+#: Fixed values: they do not depend on the groove standard or the arm.
+UNI_DIN_NULLS = (63.3, 112.5)  # as used by most protractor makers
+UNI_DIN_ALT_NULLS = (63.49, 109.52)  # ~ Löfgren A for radii 58.41 / 128.87
 
 SPINDLE_DIA = 7.24  # nominal 12" LP spindle diameter, mm
 ID1_CARD = (85.60, 53.98)  # ISO/IEC 7810 ID-1 card (bank card), mm
@@ -560,6 +597,10 @@ def solve_nulls(alignment: str, ri: float, ro: float,
         name = ("Löfgren C (Jovanovic, numerical optimum)" if method == "perfect"
                 else "Löfgren C (Jovanovic 2022)")
         return Alignment(name, *nulls_lofgren_c(p2s, ri, ro, method))
+    if alignment == "uni-din":
+        return Alignment("UNI-DIN (Brakemeier)", *UNI_DIN_NULLS)
+    if alignment == "uni-din-alt":
+        return Alignment("UNI-DIN alt. (63.49/109.52)", *UNI_DIN_ALT_NULLS)
     if alignment == "stevenson":
         return Alignment("Stevenson", *nulls_stevenson(ri, ro))
     if alignment == "custom":
@@ -1239,6 +1280,21 @@ def run_self_test() -> bool:
                            f"{e_n1}/{e_n2})",
                            near(h, e_h, 0.006) and near(b, e_b, 0.006)
                            and near(z1, e_n1, ztol) and near(z2, e_n2, ztol)))
+    # UNI-DIN worked example (P2S 215 mm): L 230.97, overhang 15.97, offset 22.37
+    geo = solve_arm(215.0, *UNI_DIN_NULLS)
+    checks.append((f"UNI-DIN at P2S 215: L {geo.effective_length:.2f} overhang "
+                   f"{geo.overhang:.2f} offset {geo.offset_deg:.2f} "
+                   "(expected 230.97/15.97/22.37)",
+                   near(geo.effective_length, 230.97, 0.006)
+                   and near(geo.overhang, 15.97, 0.006)
+                   and near(geo.offset_deg, 22.37, 0.006)))
+    for nulls, eq_ri, eq_ro in ((UNI_DIN_NULLS, 58.04, 134.08),
+                                (UNI_DIN_ALT_NULLS, 58.41, 128.87)):
+        z1, z2 = nulls_lofgren_a(eq_ri, eq_ro)
+        checks.append((f"UNI-DIN {nulls[0]}/{nulls[1]} = Löfgren A for "
+                       f"{eq_ri}/{eq_ro}: {z1:.2f}/{z2:.2f}",
+                       near(z1, nulls[0], 0.01) and near(z2, nulls[1], 0.01)))
+
     for p2s in (200.0, 222.0, 300.0):  # P2S-based solve is self-consistent
         z1, z2 = nulls_lofgren_c(p2s, ri, ro)
         arm_l = math.sqrt(p2s * p2s + z1 * z2)

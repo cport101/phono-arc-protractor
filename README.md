@@ -1,6 +1,6 @@
 # phono-arc-protractor
 
-Generate a **printable, true-scale arc protractor** for aligning a phono cartridge on a pivoted tonearm. Enter your arm's **pivot-to-spindle (P2S) distance**, pick an alignment (**Löfgren A / Baerwald**, **Löfgren C** (including Jovanovic's 2022 exact solution), the classic **"Löfgren B"**, **Stevenson**, or your own null points), and the script makes a PDF or SVG ready to print at actual size. The sheet includes built-in checks so you can confirm it printed at the correct scale.
+Generate a **printable, true-scale arc protractor** for aligning a phono cartridge on a pivoted tonearm. Enter your arm's **pivot-to-spindle (P2S) distance**, pick an alignment (**Löfgren A / Baerwald**, **Löfgren C** (including Jovanovic's 2022 exact solution), the classic **"Löfgren B"**, **Stevenson**, **UNI-DIN**, or your own null points), and the script makes a PDF or SVG ready to print at actual size. The sheet includes built-in checks so you can confirm it printed at the correct scale.
 
 ![Example protractor sheet](examples/preview.png)
 
@@ -16,6 +16,7 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
   - `lofgren-c-perfect`: the same aim, but the true numerical optimum
   - `lofgren-b` (alias `lofgren-c-approx`): the widely published 70.29 / 116.60 mm null points, which are an *approximate* Löfgren C
   - `stevenson`: inner null at the innermost groove, giving the lowest distortion at the end of the side
+  - `uni-din`: Dietrich Brakemeier's (Acoustical Systems) null points of 63.3 / 112.5 mm, which favour the inner two-thirds of the side; `uni-din-alt` uses the 63.49 / 109.52 mm values also quoted
   - `custom`: any two null points (`--nulls N1 N2`)
 - See [Choosing an alignment](#choosing-an-alignment) to decide which one suits you
 - **Groove standards:** IEC (60.325 / 146.05 mm) and DIN (57.5 / 146.05 mm), or your own with `--ri` / `--ro`
@@ -40,6 +41,7 @@ Every pivoted tonearm has some tracking error, because the stylus swings in an a
 | **Löfgren A / Baerwald** | The **worst-case** distortion: the three peaks (start of the side, middle, end) are made equal and as small as possible | A safe all-round choice with no weak spot on the record. The most common alignment. |
 | **Löfgren C** | The **average** (mean-square) distortion over the whole side | Lower distortion through most of the record, where most of the music is. You accept more distortion in the first and especially the last ~5 mm of the side. |
 | **Stevenson** | Distortion at the **end** of the side (inner null on the innermost groove) | Records with demanding music near the label, such as the end of classical sides |
+| **UNI-DIN** | Fixed null points chosen by its designer to favour the **inner two-thirds** of the side and make distortion rise more gently | Lower distortion toward the end of the side than Baerwald, without going as far as Stevenson. You accept more distortion in the first few centimetres of the side. |
 
 For example, for an arm mounted at P2S 222 mm, playing a 33⅓ rpm record with 10 cm/s peak recorded velocity (IEC groove radii), the tracking distortion works out as:
 
@@ -48,6 +50,7 @@ For example, for an arm mounted at P2S 222 mm, playing a 33⅓ rpm record with 1
 | Löfgren A / Baerwald | 66.00 / 120.89 mm | **0.62 %** | 0.41 % | 0.61 % |
 | Löfgren C (`lofgren-c`) | 70.05 / 115.82 mm | 0.97 % (at the last groove) | **0.37 %** | 0.56 % |
 | Stevenson | 60.33 / 117.42 mm | 0.75 % | 0.50 % | 0.75 % |
+| UNI-DIN (`uni-din`) | 63.30 / 112.50 mm | 0.85 % (at the first groove) | 0.43 % | 0.70 % |
 
 Distortion scales with recorded velocity, so loud passages can reach several times these figures.
 
@@ -80,6 +83,49 @@ How the Löfgren C null points change with P2S (IEC groove radii):
 | 250 mm | 70.08 / 115.90 mm | 70.04 / 116.01 mm |
 | 300 mm | 70.10 / 115.99 mm | 70.08 / 116.07 mm |
 
+### What UNI-DIN is
+
+UNI-DIN was devised by **Dietrich Brakemeier** of **Acoustical Systems**, maker of the SMARTractor and UNI-Protractor alignment tools. Unlike Löfgren A, Löfgren C and Stevenson, it isn't defined by a published optimisation rule. It's a pair of **fixed null points**, chosen to:
+
+- put the lowest distortion on the **inner grooves**, where the stylus has the hardest job: the groove passes under it most slowly, so recorded wavelengths are shortest and tracing distortion is highest
+- make distortion rise **more gently** either side of the null points
+- accept more tracking error at the **start of the side**, where the groove moves about 2.4 times faster, so the same angle causes less distortion
+
+Stereophile's Art Dudley quoted Brakemeier's goal as *even lower distortion from an LP's innermost groove*, in exchange for slightly higher deviation at the beginning of the groove, where working conditions for the stylus are best ([Listening #191](https://www.stereophile.com/content/listening-191-smartractor)).
+
+**What it gives you** (P2S 222 mm, 10 cm/s, 33⅓, IEC groove radii):
+
+| | Baerwald | UNI-DIN `uni-din` | UNI-DIN `uni-din-alt` |
+|---|---|---|---|
+| Null points | 66.00 / 120.89 mm | 63.30 / 112.50 mm | 63.49 / 109.52 mm |
+| RMS distortion, inner two-thirds of the side (60.3–117.5 mm) | 0.44 % | **0.37 %** (−16 %) | **0.32 %** (−27 %) |
+| Worst case, inner two-thirds | 0.62 % | **0.55 %** | **0.49 %** |
+| At the IEC inner groove (60.3 mm) | 0.62 % | **0.28 %** | **0.28 %** |
+| At 55 mm (deep-cut side) | 1.57 % | **1.03 %** | **1.00 %** |
+| At the outer groove (146 mm) | **0.62 %** | 0.85 % | 0.93 % |
+| RMS distortion, whole side | **0.41 %** | 0.43 % | 0.44 % |
+
+Brakemeier has been quoted as claiming 18–45 % less average distortion than Baerwald or Löfgren over the last two-thirds of the groove. The calculation above gives 16 % for `uni-din` and 27 % for `uni-din-alt` at this P2S: the same direction, at the lower end of that range.
+
+**Why you might choose it:**
+
+- You care most about the **end of each side**, often where finales and loud passages sit, and where the inner grooves are hardest to trace anyway.
+- Your records are **cut deep** (see [Real records vs the textbook groove range](#real-records-vs-the-textbook-groove-range)). UNI-DIN's inner null at 63.3 mm keeps distortion low well inside the IEC inner-groove radius, without Stevenson's cost across the rest of the side.
+- You use an Acoustical Systems SMARTractor or UNI-Protractor and want a printed sheet that matches it.
+
+**Why you might not:**
+
+- Its distortion at the **start of the side** is the highest of the common alignments. If your important music is in the outer grooves, Baerwald or Löfgren C suit you better.
+- Over the **whole side** it isn't the lowest on either measure: Baerwald has the lower worst case, and Löfgren C the lower average.
+- Listening impressions vary from record to record. In the same Stereophile column, Art Dudley found one track worse with UNI-DIN and another better.
+
+**Two sets of null points.** Brakemeier hasn't published his derivation, and two sets of UNI-DIN null points are in circulation:
+
+- `uni-din`: **63.3 / 112.5 mm**, the values used by most protractor makers.
+- `uni-din-alt`: **63.49 / 109.52 mm**, quoted in a forum post attributed to the designer.
+
+Every pair of null points equals Löfgren A for *some* groove range. These two correspond to Löfgren A for groove radii of about 58.0–134.1 mm and 58.4–128.9 mm respectively. So UNI-DIN in effect designs for a groove band that ends about 2 mm deeper than IEC and stops well short of the outer edge. Because the null points are fixed, `--standard` and `--ri` / `--ro` don't change them; they only move the IG/OG marks on the sheet and the rows of the tracking-error table.
+
 ### Real records vs the textbook groove range
 
 Every alignment here is "optimal" only for the groove range it's calculated for: the IEC (60.325–146.05 mm) or DIN (57.5–146.05 mm) inner- and outer-groove radii, or your own `--ri` / `--ro`. The outer groove is close to a given. The inner end is not.
@@ -94,6 +140,7 @@ Inside the design range, distortion climbs fast. Tracking error is weighted by 1
 | Löfgren A / Baerwald (IEC) | 0.62 % | 1.06 % | 1.57 % | 2.20 % |
 | Löfgren C (IEC) | 0.97 % | 1.45 % | 1.98 % | 2.65 % |
 | Stevenson (IEC) | 0.00 % | 0.33 % | 0.72 % | 1.20 % |
+| UNI-DIN (fixed null points) | 0.28 % | 0.63 % | 1.03 % | 1.54 % |
 | Löfgren A (DIN, 57.5 mm) | 0.29 % | 0.68 % | 1.12 % | 1.68 % |
 
 If the music ends just 5 mm deeper than planned, Baerwald's end-of-side distortion more than doubles. Löfgren C is affected most, because its weakness is already at the end of the side.
@@ -339,6 +386,9 @@ python arc_protractor.py --p2s 222 --alignment lofgren-b --paper a4 --title "My 
 # Löfgren C (Jovanovic 2022), solved for your arm
 python arc_protractor.py --p2s 222 --alignment lofgren-c
 
+# UNI-DIN
+python arc_protractor.py --p2s 215 --alignment uni-din --title "My arm"
+
 # Stevenson with DIN groove radii
 python arc_protractor.py --p2s 222 --alignment stevenson --standard din
 
@@ -367,7 +417,7 @@ Tracking error  :
 | Option | Default | Meaning |
 |---|---|---|
 | `--p2s` | *(required)* | Pivot-to-spindle (mounting) distance, mm. If it isn't listed: P2S = effective length − overhang (see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance)) |
-| `--alignment` | `lofgren-a` | `lofgren-a`, `baerwald`, `lofgren-c`, `lofgren-c-perfect`, `lofgren-b`, `lofgren-c-approx`, `stevenson`, `custom` (see [Choosing an alignment](#choosing-an-alignment)) |
+| `--alignment` | `lofgren-a` | `lofgren-a`, `baerwald`, `lofgren-c`, `lofgren-c-perfect`, `lofgren-b`, `lofgren-c-approx`, `stevenson`, `uni-din`, `uni-din-alt`, `custom` (see [Choosing an alignment](#choosing-an-alignment)) |
 | `--nulls N1 N2` | | Null radii for `custom`, mm |
 | `--label` | | Name shown for a custom alignment |
 | `--standard` | `iec` | Groove-radius standard: `iec` or `din` |
@@ -454,6 +504,7 @@ For every alignment except Löfgren C, the null points depend only on the groove
   nulls = p ∓ √(p² − a²),   offset β = asin(p/L),   overhang = L − √(L² − a²)
   ```
   Because `L² = P2S² + a²` and `a²` depends slightly on `L`, the script repeats the calculation, updating `L` each time, until it stops changing (a few steps).
+- **UNI-DIN:**  fixed null points (63.3 / 112.5 mm, or 63.49 / 109.52 mm for `uni-din-alt`), solved exactly like any other pair: `L = √(P2S² + n1·n2)`, overhang `= L − P2S`, offset `β = asin((n1 + n2)/(2L))`. For example, P2S 215 mm gives L 230.97 mm, overhang 15.97 mm and offset 22.37°.
 - **Löfgren C "Perfect":**  starting from the closed form, Newton's method minimises `∫ (tan δ(r) / r)² dr` using the exact tracking error δ(r)
 - **Stevenson:**  `n1 = Ri`; `n2` is solved numerically so the distortion at the outer groove equals the peak between the nulls
 
@@ -474,13 +525,13 @@ tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 |---|---|
 | Constants | Groove standards, paper sizes, line weights, layout positions |
 | Data structures | `Alignment` (name + null radii), `ArmGeometry` (P2S, L, overhang, offset), `ErrorRow` |
-| Null-point solvers | `nulls_lofgren_a`, `nulls_lofgren_b`, `nulls_stevenson`, `solve_nulls` |
+| Null-point solvers | `nulls_lofgren_a`, `nulls_lofgren_b`, `nulls_stevenson`, `solve_nulls`; UNI-DIN constants `UNI_DIN_NULLS`, `UNI_DIN_ALT_NULLS` |
 | Löfgren C | `lofgren_c_exact` (Eqs. 27–28), `lofgren_c_perfect` (numerical), `nulls_from_offset` (Eq. 31), `nulls_lofgren_c` (solves L from P2S) |
 | Exact arm geometry | `arm_geometry` / `solve_arm`, `tracking_error_deg`, `stylus_xy`, `tracking_error_table` |
 | Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
 | Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, rulers, card, tables, watermark … |
 | Orchestration | `build()`: solve → report → draw → save |
-| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, zero error at the nulls, arc/overhang consistency, P2S = L − overhang |
+| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang |
 | Command line | `parse_args`, `validate_args`, `main` (returns an exit code) |
 
 Before submitting a change, run `python arc_protractor.py --self-test`. All checks should pass.
@@ -493,7 +544,8 @@ Check your printed protractor before you use it. Accuracy depends on your printe
 
 - **Idea, requirements, direction and testing:** [cport101](https://github.com/cport101). The project grew out of a vinyl playback measurement and setup workbench, where a protractor that prints accurately for any P2S and alignment was needed.
 - **Code and documentation (generator / author):** **Claude**, a large language model by [Anthropic](https://www.anthropic.com), via claude.ai. Claude wrote the script, the geometry solvers and this README from cport101's specification and feedback.
-- **Alignment theory:** Erik Löfgren (1938), Bernhard Baerwald (1941), Stevenson (1966), Graeme Dennes (alignment naming and the "Perfect" numerical method), and Vladan M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061) (Löfgren C formulas).
+- **Alignment theory:** Erik Löfgren (1938), Bernhard Baerwald (1941), Stevenson (1966), Graeme Dennes (alignment naming and the "Perfect" numerical method), and Vladan M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061) (Löfgren C formulas), and Dietrich Brakemeier, Acoustical Systems (UNI-DIN).
+- **UNI-DIN feature:** requested by cport101, who supplied the formulas and worked example; implemented by Claude.
 - **Löfgren C feature:** requested by cport101, implemented by Claude from Jovanovic's paper.
 
 See [CHANGELOG.md](CHANGELOG.md) for the version history.
