@@ -29,7 +29,8 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
 - **Printer correction:** measure the rulers on a test print and pass `--measured-x` / `--measured-y`; the next print is scaled to cancel the error
 - **Quick overhang gauge:** the stylus arc continues (dashed) to the pivot–spindle axis, where it crosses three short lines at the calculated overhang (bold) and ±1 mm, for a fast first setting before the fine alignment at the nulls
 - **Cut lines:** two dash-dot **✂ CUT HERE** lines separate the protractor from the printed notes, so it lies flat on the platter. One runs just below the header. The other runs above the tables, then curves up outside the alignment grids to the edge of the page.
-- **Identification on the cut-out part:** your `--title` (for example the arm name) and the alignment name are repeated in small print beside the pivot arrow, so the protractor still says what it is once the header is cut off
+- **Identification on the cut-out part:** your `--title` (for example the arm name) and the alignment name are repeated in small print beside the pivot arrow, so the protractor still says what it is once the header is cut off. If the sheet came from a config file, that file's name is printed there too.
+- **Configuration files:** keep each arm's settings in a `.json` (primary), `.toml` or `.md` file and run `--config my_arm.json`. One file can make several sheets, for example the same arm in three alignments. The script also reads **phono-calibration-library** tonearm records directly. See [Configuration files](#configuration-files).
 - Letter or A4 paper, right- or left-hand arms, PDF or SVG output
 
 ## Choosing an alignment
@@ -397,6 +398,9 @@ python arc_protractor.py --p2s 222 --alignment custom --nulls 66.0 120.9 --label
 
 # Left-hand arm, SVG output
 python arc_protractor.py --p2s 222 --left-handed --format svg
+
+# All settings from a config file (see Configuration files)
+python arc_protractor.py --config examples/config/my_arm.json
 ```
 
 The script also prints the geometry to the terminal:
@@ -432,8 +436,108 @@ Tracking error  :
 | `--watermark` | | Diagonal watermark text, for example `"DO NOT USE: EXAMPLE ONLY"` (used for the demo sheet in `examples/`) |
 | `--format` | `pdf` | `pdf` or `svg` |
 | `-o`, `--output` | auto | Output file name |
+| `--config FILE` | | Read settings from a `.json`, `.toml` or `.md` file. Options typed on the command line override it. See [Configuration files](#configuration-files). |
+| `--write-config FILE` | | Save the current settings as a starter config file and exit |
 | `--self-test` | | Check the maths against published null points and geometry identities, then exit |
 | `--version` | | Show the version number and exit |
+
+## Configuration files
+
+Instead of typing the options each time, you can keep an arm's settings in a file:
+
+```bash
+python arc_protractor.py --config my_arm.json
+```
+
+This makes every sheet reproducible: the file records exactly what a printed protractor was made from, and the file's name is printed on the cut-out protractor.
+
+### Formats
+
+| Format | Notes |
+|---|---|
+| **JSON** (`.json`) | The primary format. JSON has no comments, so any key starting with `_` (for example `"_comment"`) is treated as a comment. |
+| **TOML** (`.toml`) | The same keys in a hand-editable form with `# comments`. Needs Python 3.11 or newer. |
+| **Markdown** (`.md`) | A readable arm data sheet: notes, photos, history, plus one fenced ```` ```json ```` or ```` ```toml ```` code block that holds the settings. If the file has several code blocks, mark the settings block ```` ```json arc_protractor ````; otherwise the first JSON or TOML block is used. |
+
+### Settings
+
+The keys are the command-line option names with `-` written as `_`: `p2s`, `alignment`, `nulls`, `label`, `standard`, `ri`, `ro`, `paper`, `left_handed`, `measured_x`, `measured_y`, `grid_half`, `title`, `no_cut_lines`, `watermark`, `format`, `output`. See [All options](#all-options).
+
+Two extra keys let you copy figures straight from a spec sheet. If `p2s` isn't given, the script works out `P2S = effective_length − overhang`:
+
+```json
+{
+  "title": "My arm + cartridge",
+  "effective_length": 239.3,
+  "overhang": 17.3,
+  "alignment": "lofgren-c",
+  "measured_x": 99.6
+}
+```
+
+The script checks every key and value. A misspelt key (`"p2z"`), or a number written as text (`"p2s": "222"`), stops it with a clear error instead of being silently ignored.
+
+### Several sheets from one file
+
+Add a `jobs` list. Each entry is a set of changes that makes one sheet. For example, this compares three alignments for the same arm:
+
+```json
+{
+  "title": "My arm",
+  "p2s": 222,
+  "jobs": [
+    {"alignment": "lofgren-a"},
+    {"alignment": "lofgren-c"},
+    {"alignment": "uni-din"}
+  ]
+}
+```
+
+Each sheet gets its own automatic file name. If you set `output` names yourself, they must differ.
+
+### Which setting wins
+
+From lowest to highest priority:
+
+**built-in default → config file → `jobs` entry → option typed on the command line**
+
+So `python arc_protractor.py --config my_arm.json --alignment uni-din --paper a4` uses everything in the file except the alignment and paper size.
+
+### Reading phono-calibration-library records
+
+If the JSON file is a `phono-calibration-library/component-manual` record (recognised by its `"schema"` field), the script reads it directly:
+
+| Setting | Taken from |
+|---|---|
+| P2S | `specifications.pivot_to_spindle`; if missing, `effective_length − overhang` |
+| Title | `component.brand` + `component.model` |
+| Alignment, groove standard | `alignment.geometry_family`, for example "Baerwald / Löfgren A (IEC groove limits)" gives `lofgren-a` with IEC radii. If the family isn't recognised, the manual's printed `null_points_mm` are used as a custom alignment. |
+
+**`specifications.mounting_distance` is never used as P2S.** In these records it can mean the armbase-hole position, which is a different distance. For example, the Kuzma Stogi Ref 313VTA manual gives 212 mm for mounting distance but 300 mm pivot to spindle. If a record has only `mounting_distance`, the script stops and asks for `pivot_to_spindle`.
+
+A record can also hold an `"arc_protractor"` object with ordinary settings (and `jobs`), which override the mapped values. Manuals round their figures, so the script also prints a **cross-check** of the manual's values against its own. For the Kuzma record:
+
+```
+Manual cross-check (printed vs computed; the sheet uses computed):
+  null points       manual 66 / 121 mm      computed 66.00 / 120.89 mm Δ 0.11 mm
+  effective length  manual 313 mm           computed 313.02 mm        Δ 0.02 mm
+  offset angle      manual 17.5°            computed 17.37°           Δ 0.13°
+```
+
+### Making a starter file
+
+`--write-config` saves the current settings, including any from a config file and options typed on the command line, to a new file and exits. The format follows the file extension:
+
+```bash
+python arc_protractor.py --p2s 222 --alignment lofgren-c --title "My arm" --write-config my_arm.json
+python arc_protractor.py --config kuzma_library_record.json --write-config kuzma.toml
+```
+
+Every setting is written, so the file also shows what can be set.
+
+### Examples
+
+`examples/config/` contains `my_arm.json` (three sheets, P2S from effective length and overhang), `my_arm.toml`, `my_arm.md`, and `library_record_example.json` (a trimmed library record).
 
 ## Printing accurately
 
@@ -531,8 +635,9 @@ tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 | Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
 | Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, rulers, card, tables, watermark … |
 | Orchestration | `build()`: solve → report → draw → save |
-| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang |
-| Command line | `parse_args`, `validate_args`, `main` (returns an exit code) |
+| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang, and config files (library mapping, jobs and precedence, Markdown blocks, write-config round trips, rejected bad input) |
+| Configuration files | `load_config` (JSON, TOML, Markdown), `settings_from_library` (library records), `resolve_settings` (precedence and jobs), `write_config`, `print_manual_check` |
+| Command line | `build_parser`, `parse_args`, `validate_args`, `main` (returns an exit code) |
 
 Before submitting a change, run `python arc_protractor.py --self-test`. All checks should pass.
 

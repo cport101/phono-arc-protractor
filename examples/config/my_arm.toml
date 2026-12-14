@@ -1,0 +1,9 @@
+# Example TOML config for arc_protractor.py (needs Python 3.11+).
+# Same keys as the command-line options, with "-" written as "_".
+title = "Example arm + cartridge"
+p2s = 222.0                 # pivot-to-spindle distance, mm
+alignment = "stevenson"
+standard = "din"
+paper = "a4"
+left_handed = false
+# measured_x = 99.4         # uncomment after measuring a test print

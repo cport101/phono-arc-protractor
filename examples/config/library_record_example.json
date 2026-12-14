@@ -1,0 +1,21 @@
+{
+  "schema": "phono-calibration-library/component-manual",
+  "schema_version": "1.0",
+  "record_id": "example-arm",
+  "_comment": "Trimmed example of a phono-calibration-library record: only the fields arc_protractor.py reads. Values are illustrative.",
+  "component": {"type": "tonearm", "brand": "Example", "model": "Arm 12"},
+  "specifications": {
+    "effective_length": {"value": 313, "unit": "mm"},
+    "pivot_to_spindle": {"value": 300, "unit": "mm"},
+    "mounting_distance": {"value": 212, "unit": "mm", "note": "Armbase position, NOT pivot-to-spindle; arc_protractor.py never uses this field"},
+    "offset_angle": {"value": 17.5, "unit": "deg"}
+  },
+  "alignment": {
+    "null_points_mm": {"inner_A": 66, "outer_B": 121},
+    "geometry_family": "Baerwald / Löfgren A (IEC groove limits)"
+  },
+  "arc_protractor": {
+    "_comment": "Optional: native settings that override the mapped values",
+    "paper": "letter"
+  }
+}

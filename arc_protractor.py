@@ -31,10 +31,17 @@ scale. It also prints checks on the sheet so you can confirm the scale.
 Program flow (pseudo-code)
 --------------------------
     main(argv):
-        args  <- parse_args(argv)                 # command line -> settings
-        validate(args)                            # reject impossible input
-        if args.self_test: run_self_test(); exit
+        typed  <- options actually typed on the command line
+        if --self-test: run_self_test(); exit
+        config <- load_config(--config FILE)      # .json / .toml / .md;
+                    native settings (+ optional "jobs" list), or a
+                    phono-calibration-library tonearm record
+        sheets <- for each job: defaults < config < job < typed options
+                    (P2S = effective_length - overhang if P2S not given)
+        if --write-config FILE: save settings; exit
+        for each sheet: validate(args); build(args) as below
 
+    build(args):
         ri, ro       <- groove radii              # IEC / DIN / --ri --ro
         name, n1, n2 <- solve_nulls(alignment, ri, ro, P2S)
                           lofgren-a : closed form (equal peak distortion)
@@ -166,6 +173,15 @@ Given P2S = D and nulls n1, n2, the arm geometry is solved EXACTLY:
     offset angle      beta     = asin((n1 + n2) / (2 L))
     tracking error at radius r = asin((r^2 + n1*n2) / (2 r L)) - beta
 
+Configuration files
+-------------------
+--config FILE reads the same settings as the command-line options from a
+.json (primary), .toml or .md file (a fenced json/toml block), optionally
+with a "jobs" list for several sheets, or reads a phono-calibration-library
+tonearm record directly. Options typed on the command line override the file.
+--write-config FILE saves the current settings as a starter file. See the
+"Configuration files" section of the code for the full rules.
+
 Coordinate system (all lengths in mm)
 -------------------------------------
 "Geometry" coordinates: spindle at (0, 0), arm pivot at (0, +D). Stylus
@@ -191,15 +207,21 @@ Examples
   python arc_protractor.py --p2s 222 --alignment lofgren-b --standard din
   python arc_protractor.py --p2s 222 --alignment custom --nulls 66.0 120.9
   python arc_protractor.py --p2s 222 --measured-x 99.4 --measured-y 100.3
+  python arc_protractor.py --config my_arm.json
+  python arc_protractor.py --config my_arm.json --alignment uni-din
+  python arc_protractor.py --p2s 222 --title "My arm" --write-config my_arm.json
   python arc_protractor.py --self-test
 """
 
 from __future__ import annotations
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 import argparse
+import json
 import math
+import os
+import re
 import sys
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -821,12 +843,13 @@ def draw_overhang_gauge(sh: Sheet, overhang: float) -> None:
 
 
 def draw_pivot_arrow(sh: Sheet, p2s: float, title: str = "",
-                     alignment_name: str = "") -> None:
+                     alignment_name: str = "", config_name: str = "") -> None:
     """Dashed arrow from the spindle toward the arm pivot, labelled with P2S.
 
     Below the label, a small-font identification block (the --title text, if
-    given, and the alignment name) so the protractor still says which setup
-    it belongs to after the header has been cut off.
+    given, the alignment name and, if the sheet came from a config file, that
+    file's name) so the protractor still says which setup it belongs to after
+    the header has been cut off.
     """
     arr_len = min(p2s, sh.height - sh.sy - 42)  # stop short of the header
     sh.ax.add_patch(FancyArrowPatch((sh.sx, sh.sy), (sh.sx, sh.sy + arr_len),
@@ -839,6 +862,10 @@ def draw_pivot_arrow(sh: Sheet, p2s: float, title: str = "",
     if ident:
         sh.text(lx, ly - 8, ident, size=5.5, ha=sh.side_ha, va="top",
                 weight="bold")
+    if config_name:
+        lines = ident.count("\n") + 1 if ident else 0
+        sh.text(lx, ly - 8 - 2.6 * lines, f"config: {config_name}", size=5,
+                ha=sh.side_ha, va="top")
 
 
 # ----------------------------------------------------------------------------
@@ -1192,6 +1219,8 @@ def build(args: argparse.Namespace) -> str:
     geo = solve_arm(args.p2s, al.n1, al.n2)
     rows = tracking_error_table(geo, al, ri, ro)
     print_report(al, geo, ri, ro, rows)
+    if getattr(args, "manual", None):
+        print_manual_check(args.manual, al, geo)
 
     hand = -1 if args.left_handed else 1
     sh = Sheet(args.paper, args.measured_x, args.measured_y, hand)
@@ -1199,7 +1228,8 @@ def build(args: argparse.Namespace) -> str:
     # Drawing order matters only where items overlap (later is on top).
     draw_spindle(sh)
     draw_overhang_gauge(sh, geo.overhang)
-    draw_pivot_arrow(sh, geo.p2s, args.title, al.name)
+    draw_pivot_arrow(sh, geo.p2s, args.title, al.name,
+                     getattr(args, "config_name", ""))
     draw_groove_reference_arcs(sh, geo, ri, ro)
     draw_stylus_arc(sh, geo, ri, ro)
     draw_arc_ticks(sh, geo, ri, ro)
@@ -1318,6 +1348,8 @@ def run_self_test() -> bool:
         checks.append((f"P2S {d:g}: P2S = effective length - overhang",
                        near(d, L - geo.overhang, 1e-9)))
 
+    checks.extend(_config_self_checks())
+
     for name, ok in checks:
         print(f"[{'PASS' if ok else 'FAIL'}] {name}")
     passed = all(ok for _, ok in checks)
@@ -1326,58 +1358,579 @@ def run_self_test() -> bool:
 
 
 # ----------------------------------------------------------------------------
+# Configuration files
+# ----------------------------------------------------------------------------
+# A config file holds the same settings as the command-line options, so one
+# file per arm (or per arm + cartridge) reproduces a sheet exactly.
+#
+#   * .json            - primary format
+#   * .toml            - same keys, allows # comments (needs Python 3.11+)
+#   * .md / .markdown  - the settings are read from a fenced ```json or
+#                        ```toml code block; a block whose info string says
+#                        "arc_protractor" wins, otherwise the first one
+#
+# Two kinds of JSON/TOML content are accepted:
+#   1. native settings: {"p2s": 300, "alignment": "lofgren-a", ...}, with an
+#      optional "jobs" list - each job is a set of overrides that makes one
+#      sheet (e.g. the same arm in three alignments);
+#   2. a phono-calibration-library "component-manual" record (recognised by
+#      its "schema" field), mapped by settings_from_library().
+#
+# Precedence (later wins): built-in defaults < config file < job entry <
+# options typed on the command line.
+
+#: Built-in defaults for every setting (the command-line option names with
+#: "-" replaced by "_").
+SETTING_DEFAULTS = {
+    "p2s": None, "alignment": "lofgren-a", "nulls": None, "label": "",
+    "standard": "iec", "ri": None, "ro": None, "paper": "letter",
+    "left_handed": False, "measured_x": 100.0, "measured_y": 100.0,
+    "grid_half": 16, "title": "", "no_cut_lines": False, "watermark": "",
+    "format": "pdf", "output": None,
+}
+_FLOAT_KEYS = {"p2s", "ri", "ro", "measured_x", "measured_y",
+               "effective_length", "overhang"}
+_CHOICE_KEYS = {"alignment": ALIGNMENTS, "standard": tuple(GROOVE_STANDARDS),
+                "paper": tuple(PAPER), "format": ("pdf", "svg")}
+_STR_KEYS = {"label", "title", "watermark", "output"}
+_BOOL_KEYS = {"left_handed", "no_cut_lines"}
+#: Keys a config file may use besides the settings: effective_length and
+#: overhang let the script derive P2S = effective_length - overhang.
+_EXTRA_KEYS = {"effective_length", "overhang"}
+
+LIBRARY_SCHEMA_PREFIX = "phono-calibration-library/"
+
+
+class ConfigError(ValueError):
+    """A config file could not be read or holds an invalid setting."""
+
+
+@dataclass
+class LoadedConfig:
+    """Settings read from a config file.
+
+    Attributes:
+        path: the file name, as given.
+        top: settings that apply to every sheet.
+        jobs: one dict of overrides per sheet ([{}] = a single sheet).
+        manual: values printed in a library record's manual, for the
+            cross-check report (empty for native configs).
+        notes: messages to print about how the file was interpreted.
+    """
+
+    path: str
+    top: dict
+    jobs: List[dict]
+    manual: dict
+    notes: List[str]
+
+
+def _clean_settings(raw: dict, where: str) -> dict:
+    """Check and normalise one block of settings from a config file.
+
+    Keys may use "-" or "_" ("left-handed" or "left_handed"). Keys starting
+    with "_" or "$" are comments and are ignored. Unknown keys and wrong
+    value types raise ConfigError, so typing mistakes are not silently
+    ignored.
+    """
+    out: dict = {}
+    for key, value in raw.items():
+        if key.startswith(("_", "$")):
+            continue  # JSON has no comments; "_comment" keys serve instead
+        k = key.replace("-", "_")
+        if k not in SETTING_DEFAULTS and k not in _EXTRA_KEYS:
+            known = ", ".join(sorted(set(SETTING_DEFAULTS) | _EXTRA_KEYS))
+            raise ConfigError(f"{where}: unknown setting {key!r}. Known "
+                              f"settings: {known}, jobs")
+        if value is None:
+            out[k] = None
+        elif k in _FLOAT_KEYS:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigError(f"{where}: {key!r} must be a number (mm)")
+            out[k] = float(value)
+        elif k == "grid_half":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(f"{where}: 'grid_half' must be a whole number")
+            out[k] = value
+        elif k in _BOOL_KEYS:
+            if not isinstance(value, bool):
+                raise ConfigError(f"{where}: {key!r} must be true or false")
+            out[k] = value
+        elif k in _CHOICE_KEYS:
+            if value not in _CHOICE_KEYS[k]:
+                raise ConfigError(f"{where}: {key!r} must be one of "
+                                  f"{', '.join(_CHOICE_KEYS[k])}")
+            out[k] = value
+        elif k in _STR_KEYS:
+            if not isinstance(value, str):
+                raise ConfigError(f"{where}: {key!r} must be text")
+            out[k] = value
+        elif k == "nulls":
+            if (not isinstance(value, list) or len(value) != 2
+                    or not all(isinstance(v, (int, float))
+                               and not isinstance(v, bool) for v in value)):
+                raise ConfigError(f"{where}: 'nulls' must be two numbers, "
+                                  "e.g. [66.0, 120.9]")
+            out[k] = [float(v) for v in value]
+    return out
+
+
+def _parse_text(text: str, fmt: str, path: str) -> dict:
+    """Parse JSON or TOML text into a dict (the top level must be a table)."""
+    try:
+        if fmt == "json":
+            data = json.loads(text)
+        else:
+            try:
+                import tomllib  # Python 3.11+
+            except ImportError as exc:
+                raise ConfigError(f"{path}: TOML needs Python 3.11 or newer; "
+                                  "use a .json config instead") from exc
+            data = tomllib.loads(text)
+    except ConfigError:
+        raise
+    except Exception as exc:  # json.JSONDecodeError / tomllib.TOMLDecodeError
+        raise ConfigError(f"{path}: not valid {fmt.upper()}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: the settings must be a JSON object / "
+                          "TOML table at the top level")
+    return data
+
+
+_FENCE = re.compile(r"^(```|~~~)[ \t]*(json|toml)\b([^\n]*)\n(.*?)^\1[ \t]*$",
+                    re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+
+def _settings_block_from_markdown(text: str, path: str) -> Tuple[str, str]:
+    """Return (format, block text) of the settings code block in Markdown."""
+    blocks = [(m.group(2).lower(), m.group(3), m.group(4))
+              for m in _FENCE.finditer(text)]
+    if not blocks:
+        raise ConfigError(f"{path}: no ```json or ```toml code block found")
+    for fmt, info, body in blocks:
+        if re.search(r"arc[_-]protractor", info, re.IGNORECASE):
+            return fmt, body
+    return blocks[0][0], blocks[0][2]
+
+
+def _spec_value(spec: dict, key: str) -> Optional[float]:
+    """A number from a library record's specifications ({"value": ...})."""
+    item = spec.get(key)
+    if isinstance(item, dict):
+        item = item.get("value")
+    if isinstance(item, (int, float)) and not isinstance(item, bool):
+        return float(item)
+    return None
+
+
+def _alignment_from_family(text: str) -> Tuple[Optional[str], Optional[str]]:
+    """Map a free-text geometry family ("Baerwald / Löfgren A (IEC groove
+    limits)") to (alignment, groove standard); None where not recognised."""
+    t = text.lower().replace("ö", "o").replace("oe", "o")
+    if re.search(r"uni[\s_-]?din", t):
+        alignment: Optional[str] = "uni-din"
+    elif "stevenson" in t:
+        alignment = "stevenson"
+    elif re.search(r"lofgren[\s_-]*c\b", t):
+        alignment = "lofgren-c"
+    elif re.search(r"lofgren[\s_-]*b\b", t):
+        alignment = "lofgren-b"
+    elif "baerwald" in t or re.search(r"lofgren[\s_-]*a\b", t):
+        alignment = "lofgren-a"
+    else:
+        alignment = None
+    t_no_uni = re.sub(r"uni[\s_-]?din", "", t)
+    if re.search(r"\biec\b", t_no_uni):
+        standard: Optional[str] = "iec"
+    elif re.search(r"\bdin\b", t_no_uni):
+        standard = "din"
+    else:
+        standard = None
+    return alignment, standard
+
+
+def settings_from_library(rec: dict, path: str) -> LoadedConfig:
+    """Map a phono-calibration-library "component-manual" record (tonearm).
+
+    Mapping:
+        p2s       <- specifications.pivot_to_spindle; if absent,
+                     specifications.effective_length - specifications.overhang.
+                     specifications.mounting_distance is NEVER used: in such
+                     records it can mean the armbase-hole position, which is
+                     not the pivot-to-spindle distance.
+        title     <- component.brand + component.model
+        alignment, standard <- alignment.geometry_family (free text). If the
+                     family is not recognised but the manual prints null
+                     points, they are used as a custom alignment.
+    An optional "arc_protractor" object in the record holds native settings
+    (and "jobs") that override the mapped values.
+
+    The manual's printed null points, effective length and offset angle are
+    kept in LoadedConfig.manual for the cross-check report.
+    """
+    comp = rec.get("component", {}) or {}
+    if comp.get("type") not in (None, "tonearm"):
+        raise ConfigError(f"{path}: this library record is a "
+                          f"{comp.get('type')!r}, not a tonearm")
+    spec = rec.get("specifications", {}) or {}
+    align = rec.get("alignment", {}) or {}
+    notes: List[str] = []
+    top: dict = {}
+
+    p2s = _spec_value(spec, "pivot_to_spindle")
+    eff = _spec_value(spec, "effective_length")
+    ovh = _spec_value(spec, "overhang")
+    if p2s is not None:
+        top["p2s"] = p2s
+        notes.append(f"P2S {p2s:g} mm from specifications.pivot_to_spindle")
+    elif eff is not None and ovh is not None:
+        top["p2s"] = eff - ovh
+        notes.append(f"P2S {eff - ovh:g} mm = effective_length {eff:g} - "
+                     f"overhang {ovh:g}")
+    elif _spec_value(spec, "mounting_distance") is not None:
+        raise ConfigError(
+            f"{path}: the record has mounting_distance but no "
+            "pivot_to_spindle. Mounting distance can mean the armbase "
+            "position rather than P2S, so it is not used. Add "
+            "pivot_to_spindle, or effective_length and overhang.")
+    else:
+        notes.append("no P2S in the record; give --p2s")
+
+    brand, model = comp.get("brand", ""), comp.get("model", "")
+    if brand or model:
+        top["title"] = f"{brand} {model}".strip()
+
+    family = str(align.get("geometry_family", ""))
+    alignment, standard = _alignment_from_family(family)
+    printed = align.get("null_points_mm")
+    printed_nulls = (sorted(float(v) for v in printed.values())
+                     if isinstance(printed, dict) and len(printed) == 2
+                     else None)
+    if alignment:
+        top["alignment"] = alignment
+        notes.append(f"alignment {alignment} from geometry_family "
+                     f"{family!r}")
+    elif printed_nulls:
+        top["alignment"] = "custom"
+        top["nulls"] = printed_nulls
+        top["label"] = "manual"
+        notes.append("geometry_family not recognised; using the manual's "
+                     f"printed null points {printed_nulls[0]:g}/"
+                     f"{printed_nulls[1]:g} mm")
+    if standard:
+        top["standard"] = standard
+
+    manual = {"nulls": printed_nulls, "effective_length": eff,
+              "offset_angle": _spec_value(spec, "offset_angle")}
+
+    jobs: List[dict] = [{}]
+    extra = rec.get("arc_protractor")
+    if isinstance(extra, dict):
+        extra = dict(extra)
+        raw_jobs = extra.pop("jobs", None)
+        top.update(_clean_settings(extra, f"{path} (arc_protractor)"))
+        if raw_jobs is not None:
+            jobs = _clean_jobs(raw_jobs, path)
+        notes.append("settings from the record's arc_protractor section "
+                     "applied")
+    return LoadedConfig(path, top, jobs, manual, notes)
+
+
+def _clean_jobs(raw_jobs: object, path: str) -> List[dict]:
+    """Check a "jobs" list: one dict of setting overrides per sheet."""
+    if not isinstance(raw_jobs, list) or not raw_jobs:
+        raise ConfigError(f"{path}: 'jobs' must be a non-empty list of "
+                          "settings, one per sheet")
+    out = []
+    for i, job in enumerate(raw_jobs, start=1):
+        if not isinstance(job, dict):
+            raise ConfigError(f"{path}: jobs entry {i} must be an object")
+        out.append(_clean_settings(job, f"{path} (jobs entry {i})"))
+    return out
+
+
+def load_config(path: str) -> LoadedConfig:
+    """Read a .json, .toml or .md config file (see the section comment).
+
+    Raises:
+        ConfigError: unreadable file, bad syntax, unknown key or bad value.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise ConfigError(f"cannot read config file {path}: "
+                          f"{exc.strerror}") from exc
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".json":
+        data = _parse_text(text, "json", path)
+    elif ext == ".toml":
+        data = _parse_text(text, "toml", path)
+    elif ext in (".md", ".markdown"):
+        fmt, block = _settings_block_from_markdown(text, path)
+        data = _parse_text(block, fmt, path)
+    else:
+        raise ConfigError(f"{path}: config files must end in .json, .toml "
+                          "or .md")
+    schema = data.get("schema")
+    if isinstance(schema, str) and schema.startswith(LIBRARY_SCHEMA_PREFIX):
+        return settings_from_library(data, path)
+    data = dict(data)
+    raw_jobs = data.pop("jobs", None)
+    top = _clean_settings(data, path)
+    jobs = _clean_jobs(raw_jobs, path) if raw_jobs is not None else [{}]
+    return LoadedConfig(path, top, jobs, {}, [])
+
+
+def resolve_settings(explicit: dict, cfg: Optional[LoadedConfig]
+                     ) -> List[dict]:
+    """Merge defaults, config, jobs and command-line options, one dict per
+    sheet. Derives P2S = effective_length - overhang where P2S is missing.
+
+    Args:
+        explicit: only the options actually typed on the command line.
+        cfg: the loaded config file, or None.
+    """
+    top = cfg.top if cfg else {}
+    jobs = cfg.jobs if cfg else [{}]
+    sheets = []
+    for job in jobs:
+        merged = {**SETTING_DEFAULTS, **top, **job, **explicit}
+        eff = merged.pop("effective_length", None)
+        ovh = merged.pop("overhang", None)
+        if merged.get("p2s") is None and eff is not None and ovh is not None:
+            merged["p2s"] = eff - ovh
+        merged["config_name"] = os.path.basename(cfg.path) if cfg else ""
+        merged["manual"] = cfg.manual if cfg else {}
+        sheets.append(merged)
+    return sheets
+
+
+def _toml_value(v: object) -> str:
+    """Format a value for the minimal TOML writer."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return json.dumps(str(v), ensure_ascii=False)  # JSON strings are TOML-safe
+
+
+def write_config(path: str, settings: dict) -> None:
+    """Save settings as a starter config: .json, .toml or .md (JSON block).
+
+    Every setting is written, so the file doubles as a list of what can be
+    set; null / commented-out values mean "not set".
+    """
+    keep = {k: settings.get(k) for k in SETTING_DEFAULTS}
+    ext = os.path.splitext(path)[1].lower()
+    head = ("Settings for arc_protractor.py " + __version__ + ". Use with: "
+            f"python arc_protractor.py --config {os.path.basename(path)}")
+    if ext == ".json":
+        text = json.dumps({"_comment": head, **keep}, indent=2,
+                          ensure_ascii=False) + "\n"
+    elif ext == ".toml":
+        lines = [f"# {head}"]
+        for k, v in keep.items():
+            lines.append(f"# {k} = ..." if v is None
+                         else f"{k} = {_toml_value(v)}")
+        text = "\n".join(lines) + "\n"
+    elif ext in (".md", ".markdown"):
+        block = json.dumps(keep, indent=2, ensure_ascii=False)
+        text = (f"# Protractor settings\n\n{head}\n\n"
+                f"```json arc_protractor\n{block}\n```\n")
+    else:
+        raise ConfigError(f"{path}: --write-config files must end in "
+                          ".json, .toml or .md")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def print_manual_check(manual: dict, al: Alignment, geo: ArmGeometry) -> None:
+    """Compare a library record's printed values with the computed geometry.
+
+    Manuals usually round their figures, so small differences are expected;
+    the sheet always uses the computed values.
+    """
+    rows = []
+    if manual.get("nulls"):
+        m1, m2 = manual["nulls"]
+        rows.append(("null points", f"{m1:g} / {m2:g} mm",
+                     f"{al.n1:.2f} / {al.n2:.2f} mm",
+                     max(abs(m1 - al.n1), abs(m2 - al.n2)), "mm"))
+    if manual.get("effective_length") is not None:
+        m = manual["effective_length"]
+        rows.append(("effective length", f"{m:g} mm",
+                     f"{geo.effective_length:.2f} mm",
+                     abs(m - geo.effective_length), "mm"))
+    if manual.get("offset_angle") is not None:
+        m = manual["offset_angle"]
+        rows.append(("offset angle", f"{m:g}°", f"{geo.offset_deg:.2f}°",
+                     abs(m - geo.offset_deg), "°"))
+    if not rows:
+        return
+    print("Manual cross-check (printed vs computed; the sheet uses computed):")
+    for name, printed, computed, diff, unit in rows:
+        print(f"  {name:<17} manual {printed:<16} computed {computed:<16} "
+              f"Δ {diff:.2f}{unit if unit == '°' else ' ' + unit}")
+
+
+def _config_self_checks() -> List[Tuple[str, bool]]:
+    """Config-file checks for run_self_test(), using temporary files."""
+    import tempfile
+    checks: List[Tuple[str, bool]] = []
+    library = {
+        "schema": LIBRARY_SCHEMA_PREFIX + "component-manual",
+        "component": {"type": "tonearm", "brand": "Kuzma",
+                      "model": "Stogi Ref 313VTA"},
+        "specifications": {
+            "effective_length": {"value": 313},
+            "pivot_to_spindle": {"value": 300},
+            "mounting_distance": {"value": 212},
+            "offset_angle": {"value": 17.5}},
+        "alignment": {"null_points_mm": {"inner_A": 66, "outer_B": 121},
+                      "geometry_family": "Baerwald / Löfgren A (IEC "
+                                         "groove limits)"}}
+    native = {"title": "T", "effective_length": 239.3, "overhang": 17.3,
+              "jobs": [{"alignment": "lofgren-a"}, {"alignment": "uni-din"}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        def put(name: str, text: str) -> str:
+            """Write text to a temporary file and return its path."""
+            path = os.path.join(tmp, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            return path
+
+        lib = load_config(put("lib.json", json.dumps(library)))
+        st = resolve_settings({}, lib)[0]
+        checks.append(("config: library record -> P2S 300 (not mounting "
+                       "distance 212), lofgren-a, IEC, title",
+                       st["p2s"] == 300 and st["alignment"] == "lofgren-a"
+                       and st["standard"] == "iec"
+                       and st["title"] == "Kuzma Stogi Ref 313VTA"))
+        nat = load_config(put("arm.json", json.dumps(native)))
+        sheets = resolve_settings({"paper": "a4"}, nat)
+        checks.append(("config: jobs make 2 sheets; P2S = 239.3 - 17.3; "
+                       "command line overrides file",
+                       len(sheets) == 2
+                       and abs(sheets[0]["p2s"] - 222.0) < 1e-9
+                       and sheets[1]["alignment"] == "uni-din"
+                       and all(x["paper"] == "a4" for x in sheets)))
+        md = load_config(put("arm.md", "# Notes\n\n```json\n{\"p2s\": 1}\n```"
+                             "\n\n```json arc_protractor\n{\"p2s\": 250}\n"
+                             "```\n"))
+        checks.append(("config: Markdown uses the block marked "
+                       "arc_protractor", md.top.get("p2s") == 250.0))
+        ok = True
+        for ext in (".json", ".toml", ".md"):
+            path = os.path.join(tmp, "round" + ext)
+            write_config(path, {**SETTING_DEFAULTS, "p2s": 240.0,
+                                "alignment": "stevenson", "title": "R"})
+            try:
+                back = resolve_settings({}, load_config(path))[0]
+                ok = ok and back["p2s"] == 240.0 and back["title"] == "R"
+            except ConfigError as exc:
+                ok = ok and ext == ".toml" and "3.11" in str(exc)
+        checks.append(("config: --write-config round-trips JSON, TOML, MD",
+                       ok))
+        refused = 0
+        for text in ('{"p2z": 222}', '{"p2s": "222"}',
+                     json.dumps({"schema": library["schema"],
+                                 "specifications": {"mounting_distance":
+                                                    {"value": 212}}})):
+            try:
+                load_config(put("bad.json", text))
+            except ConfigError:
+                refused += 1
+        checks.append(("config: unknown key, wrong type and mounting-"
+                       "distance-only record are refused", refused == 3))
+    return checks
+
+
+# ----------------------------------------------------------------------------
 # Command line
 # ----------------------------------------------------------------------------
-def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Define and parse the command-line options, then validate them."""
+def build_parser() -> argparse.ArgumentParser:
+    """Define the command-line options.
+
+    Setting options have no argparse default (argparse.SUPPRESS), so the
+    parsed result holds only what was actually typed. Defaults come from
+    SETTING_DEFAULTS, which lets a config file sit between the two.
+    """
+    S = argparse.SUPPRESS
     ap = argparse.ArgumentParser(
         description="Generate a printable, true-scale phono arc protractor.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples" + __doc__.split("Examples")[1])
+        argument_default=S,
+        epilog="Examples" + (__doc__ or "").split("Examples")[1])
     ap.add_argument("--version", action="version",
                     version=f"%(prog)s {__version__}")
     ap.add_argument("--self-test", action="store_true",
                     help="check the maths against published values and exit")
+    ap.add_argument("--config", metavar="FILE",
+                    help="read settings from a .json, .toml or .md file "
+                         "(options typed here override it)")
+    ap.add_argument("--write-config", metavar="FILE",
+                    help="save the current settings as a starter config "
+                         "(.json, .toml or .md) and exit")
     ap.add_argument("--p2s", type=float,
                     help="pivot-to-spindle (mounting) distance, mm (required). "
                          "If your arm's spec sheet doesn't list it: "
                          "P2S = effective length - overhang")
-    ap.add_argument("--alignment", default="lofgren-a", choices=ALIGNMENTS)
+    ap.add_argument("--alignment", choices=ALIGNMENTS,
+                    help="alignment (default lofgren-a)")
     ap.add_argument("--nulls", type=float, nargs=2, metavar=("N1", "N2"),
                     help="custom null radii, mm (with --alignment custom)")
-    ap.add_argument("--label", default="", help="name for a custom alignment")
-    ap.add_argument("--standard", default="iec", choices=GROOVE_STANDARDS,
-                    help="groove-radius standard (default IEC)")
+    ap.add_argument("--label", help="name for a custom alignment")
+    ap.add_argument("--standard", choices=GROOVE_STANDARDS,
+                    help="groove-radius standard (default iec)")
     ap.add_argument("--ri", type=float, help="override inner groove radius, mm")
     ap.add_argument("--ro", type=float, help="override outer groove radius, mm")
-    ap.add_argument("--paper", default="letter", choices=PAPER)
+    ap.add_argument("--paper", choices=PAPER, help="paper size (default letter)")
     ap.add_argument("--left-handed", action="store_true",
                     help="mirror for a left-hand (reverse-mount) arm")
-    ap.add_argument("--measured-x", type=float, default=100.0,
+    ap.add_argument("--measured-x", type=float,
                     help="measured length of the 100 mm horizontal bar on a "
-                         "previous print (scale compensation)")
-    ap.add_argument("--measured-y", type=float, default=100.0,
-                    help="measured length of the 100 mm vertical bar")
-    ap.add_argument("--grid-half", type=int, default=16,
-                    help="half-size of null-point grids, mm (even number)")
-    ap.add_argument("--title", default="", help="free text, e.g. arm/cartridge")
+                         "previous print (scale compensation; default 100)")
+    ap.add_argument("--measured-y", type=float,
+                    help="measured length of the 100 mm vertical bar "
+                         "(default 100)")
+    ap.add_argument("--grid-half", type=int,
+                    help="half-size of null-point grids, mm (even number; "
+                         "default 16)")
+    ap.add_argument("--title", help="free text, e.g. arm/cartridge")
     ap.add_argument("--no-cut-lines", action="store_true",
                     help="leave out the two 'CUT HERE' lines")
-    ap.add_argument("--watermark", default="",
+    ap.add_argument("--watermark",
                     help='diagonal watermark text, e.g. "DO NOT USE: EXAMPLE ONLY"')
-    ap.add_argument("--format", default="pdf", choices=["pdf", "svg"])
+    ap.add_argument("--format", choices=["pdf", "svg"],
+                    help="output format (default pdf)")
     ap.add_argument("-o", "--output", help="output file name")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    """Parse and validate one sheet's settings from the command line alone
+    (no config file). Kept for scripts that import this module."""
+    ap = build_parser()
+    explicit = vars(ap.parse_args(argv))
+    for k in ("self_test", "config", "write_config"):
+        explicit.pop(k, None)
+    args = argparse.Namespace(**resolve_settings(explicit, None)[0])
     validate_args(ap, args)
     return args
 
 
 def validate_args(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Normalise options and reject impossible values (exits via ap.error)."""
-    if args.self_test:
-        return
+    """Normalise settings and reject impossible values (exits via ap.error).
+
+    Settings from a config file pass through here too; the messages use the
+    command-line spelling (--p2s), which matches the config key (p2s).
+    """
     if args.p2s is None:
-        ap.error("--p2s is required (P2S = effective length - overhang)")
+        ap.error("--p2s is required (P2S = effective length - overhang); "
+                 "set it on the command line or in the config file")
     if args.alignment == "baerwald":
         args.alignment = "lofgren-a"
     if args.alignment == "lofgren-c-approx":
@@ -1406,15 +1959,66 @@ def validate_args(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Entry point. Returns a process exit code (0 = success)."""
-    args = parse_args(argv)
-    if args.self_test:
+    """Entry point. Returns a process exit code (0 = success).
+
+    Flow: parse what was typed -> load the config file (if any) -> merge
+    into one settings dict per sheet -> optionally save them as a config
+    -> validate and build each sheet.
+    """
+    ap = build_parser()
+    explicit = vars(ap.parse_args(argv))
+    if explicit.pop("self_test", False):
         return 0 if run_self_test() else 1
+    config_path = explicit.pop("config", None)
+    write_path = explicit.pop("write_config", None)
     try:
-        build(args)
-    except ValueError as exc:  # geometry impossible for these inputs
+        cfg = load_config(config_path) if config_path else None
+    except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if cfg:
+        print(f"Config file     : {cfg.path}")
+        for note in cfg.notes:
+            print(f"  - {note}")
+    sheets = resolve_settings(explicit, cfg)
+
+    if write_path:
+        to_write = sheets[0]
+        if len(sheets) > 1:
+            print("note: the config has several jobs; --write-config saves "
+                  "the first sheet's settings", file=sys.stderr)
+        try:
+            write_config(write_path, to_write)
+        except (ConfigError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Wrote settings to {write_path}")
+        return 0
+
+    if len(sheets) > 1 and "output" in explicit:
+        print("error: -o/--output names one file, but the config makes "
+              f"{len(sheets)} sheets; give each job its own \"output\", or "
+              "leave it out", file=sys.stderr)
+        return 2
+    arg_list = []
+    for st in sheets:
+        args = argparse.Namespace(**st)
+        validate_args(ap, args)
+        arg_list.append(args)
+    names = [a.output or default_output_name(a, groove_radii(a)[2])
+             for a in arg_list]
+    if len(set(names)) != len(names):
+        print("error: two sheets would be saved under the same file name; "
+              "give the jobs different \"output\" names", file=sys.stderr)
+        return 2
+    for i, args in enumerate(arg_list):
+        if len(arg_list) > 1:
+            print(f"\n=== Sheet {i + 1} of {len(arg_list)} ===")
+        try:
+            build(args)
+        except ValueError as exc:  # geometry impossible for these inputs
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     return 0
 
 

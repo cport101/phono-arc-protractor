@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.7.0] - 2026-12-14
+
+### Added
+- `--config FILE`: read settings from a `.json` (primary), `.toml` (Python 3.11+) or `.md` file (fenced `json`/`toml` block; a block marked `arc_protractor` wins).
+- `jobs` list in a config file: several sheets from one file, for example one arm in several alignments.
+- Precedence: built-in default < config file < job entry < option typed on the command line.
+- `effective_length` + `overhang` keys: the script derives P2S = effective length − overhang when `p2s` isn't given.
+- Direct reading of `phono-calibration-library/component-manual` tonearm records: P2S from `pivot_to_spindle` (never `mounting_distance`), title from brand and model, alignment and groove standard from `geometry_family`, an optional `arc_protractor` override section, and a cross-check of the manual's printed null points, effective length and offset angle.
+- `--write-config FILE`: save the current settings as a starter `.json`, `.toml` or `.md` file.
+- Strict checking of config keys and values, with clear error messages.
+- The config file's name is printed in the identification block on the cut-out protractor.
+- Example configs in `examples/config/`, a README section "Configuration files", and 5 config self-tests (36 checks in total).
+
+### Changed
+- Command-line parsing restructured (`build_parser`, `resolve_settings`) so that config files can sit between the defaults and typed options. Sheets made from command-line options alone are unchanged.
+
 ## [1.6.0] - 2026-12-08
 
 ### Added

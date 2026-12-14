@@ -1,0 +1,14 @@
+{
+  "_comment": "Example native config for arc_protractor.py. Replace the values with your own arm's. Keys starting with _ are comments.",
+  "title": "Example arm + cartridge",
+  "effective_length": 239.3,
+  "overhang": 17.3,
+  "paper": "letter",
+  "measured_x": 100.0,
+  "measured_y": 100.0,
+  "jobs": [
+    {"alignment": "lofgren-a"},
+    {"alignment": "lofgren-c"},
+    {"alignment": "uni-din"}
+  ]
+}
