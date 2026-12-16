@@ -76,6 +76,8 @@ Program flow (pseudo-code)
             instructions
             two CUT HERE lines (below header; above the tables, curving
               outside the grids), small title + alignment in the cut-out area
+            maths summary on the cut-out area (formulas + this sheet's
+              numbers), placed where it clears every line and label
             optional watermark
         save PDF/SVG at exact page size
 
@@ -215,7 +217,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 import argparse
 import json
@@ -1064,6 +1066,207 @@ def draw_null_grids(sh: Sheet, geo: ArmGeometry, al: Alignment,
 
 
 # ----------------------------------------------------------------------------
+# Drawing: maths summary (on the cut-out protractor, in the free area between
+# the pivot axis and the null grids)
+# ----------------------------------------------------------------------------
+MATHS_SIZES = (5.6, 5.2, 4.8)  # font sizes tried, largest first, pt
+MATHS_GAP = 3.0  # space between the block and nearby text, mm
+MATHS_CLEAR = 2.5  # minimum space between the block and drawn geometry, mm
+MATHS_INDENT = 3.0  # indent of continuation lines, mm
+
+#: How each alignment's null points are found (mathtext), one or two lines,
+#: each about 65 characters at most. The first follows "1  Null points: ".
+NULL_RULES = {
+    "lofgren-a": (r"Löfgren A, equal peak distortion at $r_i$, $r_o$",
+                  r"and between the nulls:  "
+                  r"$n_{1,2} = 2r_ir_o\,/\,((r_o+r_i) \pm (r_o-r_i)/\sqrt{2})$"),
+    "lofgren-b": (r"Löfgren B (approx. Löfgren C): $n_1+n_2$ as Löfgren A,",
+                  r"$n_1n_2$ minimises $\int\,(1-(n_1+n_2)/r+n_1n_2/r^2)^2\,dr$"
+                  r" over $r_i$ to $r_o$ (Jovanovic 2022, Eq. 26)"),
+    "lofgren-c": (r"Löfgren C, least-mean-squares weighted error",
+                  r"(Jovanovic 2022, Eqs. 27, 28, 31), repeated with "
+                  r"$L=\sqrt{D^2+n_1n_2}$ until $L$ settles"),
+    "lofgren-c-perfect": (r"Löfgren C, numerical minimum of "
+                          r"$\int\,(\tan e(r)\,/\,r)^2\,dr$ over $r_i$ to $r_o$",
+                          r"(Newton), repeated with $L=\sqrt{D^2+n_1n_2}$ "
+                          r"until $L$ settles"),
+    "stevenson": (r"Stevenson, $n_1 = r_i$; $n_2$ so that distortion at $r_o$",
+                  r"equals the peak between the nulls (Löfgren's "
+                  r"$1-(n_1+n_2)/r+n_1n_2/r^2$)"),
+    "uni-din": (r"UNI-DIN (Brakemeier), fixed published values",),
+    "uni-din-alt": (r"UNI-DIN alt., fixed published values",),
+    "custom": (r"custom, as entered with --nulls",),
+}
+NULL_RULES["baerwald"] = NULL_RULES["lofgren-a"]
+NULL_RULES["lofgren-c-approx"] = NULL_RULES["lofgren-b"]
+
+#: A line of the maths block: (bold lead-in, rest, indented?).
+MathsLine = Tuple[str, str, bool]
+
+
+def maths_lines(alignment: str, al: Alignment, geo: ArmGeometry, ri: float,
+                ro: float) -> List[MathsLine]:
+    """The maths summary, with this sheet's numbers.
+
+    Every formula here is the one the program actually uses: see
+    nulls_lofgren_a() and the other null solvers, arm_geometry(),
+    tracking_error_deg(), stylus_xy() and draw_null_grids().
+    """
+    L = geo.effective_length
+    rule = NULL_RULES.get(alignment, (al.name,))
+    lines: List[MathsLine] = [
+        ("How this sheet is computed", "", False),
+        ("", rf"$D$ = P2S,  $L$ = effective length,  $\beta$ = offset,  "
+             rf"$r_i$ / $r_o$ = groove radii {ri:.2f} / {ro:.2f} mm", False),
+        ("1  Null points:  ", rule[0], False),
+    ]
+    lines += [("", t, True) for t in rule[1:]]
+    lines += [
+        ("", rf"$\rightarrow$  $n_1$ = {al.n1:.2f} mm,  $n_2$ = {al.n2:.2f} mm",
+         True),
+        ("2  Arm:  ", rf"$L = \sqrt{{D^2 + n_1n_2}}$ = {L:.2f} mm,  "
+                     rf"overhang $L - D$ = {geo.overhang:.2f} mm,", False),
+        ("", rf"$\sin\beta = (n_1+n_2)\,/\,2L$  $\rightarrow$  "
+             rf"$\beta$ = {geo.offset_deg:.3f}°  (zero error at both nulls)",
+         True),
+        ("3  Tracking error:  ", r"$e(r) = \arcsin((r^2 + L^2 - D^2)\,/\,2rL)"
+                                r" - \beta$;  table: $e$ and $e/r$ (°/cm)",
+         False),
+        ("4  Arc:  ", "radius $L$ about the pivot; meets the axis on the "
+                      "OVERHANG line", False),
+        ("5  Grids:  ", "bold = groove tangent (cantilever), medium = radius, "
+                        "grey = 2 / 4 mm", False),
+    ]
+    return lines
+
+
+def _maths_obstacles(sh: Sheet, geo: ArmGeometry, al: Alignment, ri: float,
+                     ro: float, half: int) -> np.ndarray:
+    """Points (sheet mm) along the drawn geometry the maths block must not
+    cover: the stylus arc and its extension, the groove reference arcs and
+    the null grids. (Text is checked separately, by its drawn extent.)"""
+    d, L, hand = geo.p2s, geo.effective_length, sh.hand
+    pts: List[Point] = []
+    r_lo, r_hi = ri - ARC_MARGIN, ro + ARC_MARGIN
+    for i in range(ARC_STEPS + 1):
+        pts.append(sh.to_sheet(*stylus_xy(r_lo + (r_hi - r_lo) * i / ARC_STEPS,
+                                          d, L, hand)))
+    ex, ey = stylus_xy(r_lo, d, L, hand)
+    phi_end = math.atan2(abs(ex), d - ey)
+    for i in range(EXT_STEPS + 1):
+        a = phi_end * i / EXT_STEPS
+        pts.append(sh.to_sheet(hand * L * math.sin(a), d - L * math.cos(a)))
+    for r in (ri, ro):
+        x, y = stylus_xy(r, d, L, hand)
+        a0 = math.atan2(y, x)
+        for t in np.linspace(-12, 12, 49):
+            a = a0 + math.radians(t)
+            pts.append((sh.sx + r * math.cos(a), sh.sy + r * math.sin(a)))
+    for r in (al.n1, al.n2):
+        x, y = stylus_xy(r, d, L, hand)
+        rx, ry = x / r, y / r
+        tx, ty = -ry, rx
+        span = half + 4  # crosshair ends
+        for a in np.arange(-span, span + 0.01, 1.0):
+            for b in np.arange(-span, span + 0.01, 1.0):
+                pts.append(sh.to_sheet(x + tx * a + rx * b, y + ty * a + ry * b))
+    return np.array(pts)
+
+
+def _place_maths(sh: Sheet, lines: Sequence[MathsLine], x0: float, y0: float,
+                 size: float) -> list:
+    """Draw the maths lines, left-aligned, with the block's top edge at y0.
+
+    For a right-hand arm the block's left edge is at x0; for a left-hand arm
+    its right edge is (the block sits on the stylus side of the axis either
+    way, but the text still reads left to right). Returns the text artists.
+    """
+    renderer = sh.fig.canvas.get_renderer()
+    to_data = sh.ax.transData.inverted()
+    step = size * 0.66  # line pitch, mm
+    artists = []
+    widest = 0.0
+    y = y0 - step * 0.75  # first baseline
+    for i, (lead, rest, indent) in enumerate(lines):
+        if lead and i > 0:
+            y -= step * 0.3  # a little space above each numbered item
+        x = x0 + (MATHS_INDENT if indent else 0.0)
+        for txt, weight in ((lead, "bold"), (rest, "normal")):
+            if not txt:
+                continue
+            # one shared baseline, so the bold lead-in and any tall maths
+            # in the rest of the line sit on the same line
+            a = sh.ax.text(x, y, txt, fontsize=size, color=INK, ha="left",
+                           va="baseline", weight=weight)
+            x += a.get_window_extent(renderer).transformed(to_data).width
+            artists.append(a)
+        widest = max(widest, x - x0)
+        y -= step
+    if sh.hand < 0:  # move the whole block left of x0
+        for a in artists:
+            a.set_x(a.get_position()[0] - widest)
+    return artists
+
+
+def draw_maths(sh: Sheet, alignment: str, al: Alignment, geo: ArmGeometry,
+               ri: float, ro: float, half: int, floor: float) -> bool:
+    """Short summary of the maths, in the free area on the cut-out piece.
+
+    Tried below the pivot label block and then beside it, at each of
+    MATHS_SIZES (largest first). The first that keeps MATHS_CLEAR away from
+    the protractor's lines, MATHS_GAP away from any text, below the top cut
+    line and above `floor` is kept; if none fits, the block is left out.
+    Call it after everything but the watermark has been drawn.
+
+    Returns:
+        True if the block was drawn.
+    """
+    lines = maths_lines(alignment, al, geo, ri, ro)
+    obstacles = _maths_obstacles(sh, geo, al, ri, ro, half)
+    renderer = sh.fig.canvas.get_renderer()
+    to_data = sh.ax.transData.inverted()
+    text_boxes = [t.get_window_extent(renderer).transformed(to_data)
+                  for t in sh.ax.texts]
+    # below the top cut line and clear of its CUT HERE label
+    ceiling = sh.height - TOP_CUT_DROP - 2 * MATHS_GAP
+    # the pivot label block: texts starting at the pivot axis, above the arc
+    labels = [b for b in text_boxes
+              if sh.sy + 20 < b.y0 < sh.height - TOP_CUT_DROP
+              and min(abs(b.x0 - sh.sx),
+                                            abs(b.x1 - sh.sx)) < 4]
+    lab_bottom = min((b.y0 for b in labels), default=ceiling)
+    lab_side = (max((b.x1 for b in labels), default=sh.sx) if sh.hand > 0
+                else min((b.x0 for b in labels), default=sh.sx))
+    spots = [(sh.sx + 2 * sh.hand, lab_bottom - MATHS_GAP),  # below labels
+             (lab_side + 2 * MATHS_GAP * sh.hand, ceiling)]  # beside them
+    for size in MATHS_SIZES:
+        for x0, y0 in spots:
+            artists = _place_maths(sh, lines, x0, y0, size)
+            boxes = [a.get_window_extent(renderer).transformed(to_data)
+                     for a in artists]
+            x_lo, x_hi = min(b.x0 for b in boxes), max(b.x1 for b in boxes)
+            y_lo, y_hi = min(b.y0 for b in boxes), max(b.y1 for b in boxes)
+            c = MATHS_CLEAR
+            hit = ((obstacles[:, 0] > x_lo - c) & (obstacles[:, 0] < x_hi + c)
+                   & (obstacles[:, 1] > y_lo - c)
+                   & (obstacles[:, 1] < y_hi + c)).any()
+            g = MATHS_GAP
+            hit = hit or any(b.x1 > x_lo - g and b.x0 < x_hi + g
+                             and b.y1 > y_lo - g and b.y0 < y_hi + g
+                             for b in text_boxes)
+            fits = (x_lo > 3.0 and x_hi < sh.width - 3.0 and y_lo > floor
+                    and y_hi <= ceiling + 0.5)
+            if fits and not hit:
+                return True
+            for a in artists:
+                a.remove()
+    print("note: no free space for the maths summary on this sheet, so it "
+          "was left out; the README section 'The maths' has it.",
+          file=sys.stderr)
+    return False
+
+
+# ----------------------------------------------------------------------------
 # Drawing: text blocks and scale checks
 # ----------------------------------------------------------------------------
 def draw_header(sh: Sheet, al: Alignment, geo: ArmGeometry, ri: float,
@@ -1242,6 +1445,9 @@ def build(args: argparse.Namespace) -> str:
     draw_instructions(sh, args.measured_x, args.measured_y)
     if not args.no_cut_lines:
         draw_cut_lines(sh, geo, al, args.grid_half)
+    if not args.no_maths:
+        draw_maths(sh, args.alignment, al, geo, ri, ro, args.grid_half,
+                   BOTTOM_CUT_Y + 3.0)
     if args.watermark:
         draw_watermark(sh, args.watermark)
 
@@ -1348,6 +1554,7 @@ def run_self_test() -> bool:
         checks.append((f"P2S {d:g}: P2S = effective length - overhang",
                        near(d, L - geo.overhang, 1e-9)))
 
+    checks.extend(_maths_self_checks())
     checks.extend(_config_self_checks())
 
     for name, ok in checks:
@@ -1385,7 +1592,8 @@ SETTING_DEFAULTS = {
     "p2s": None, "alignment": "lofgren-a", "nulls": None, "label": "",
     "standard": "iec", "ri": None, "ro": None, "paper": "letter",
     "left_handed": False, "measured_x": 100.0, "measured_y": 100.0,
-    "grid_half": 16, "title": "", "no_cut_lines": False, "watermark": "",
+    "grid_half": 16, "title": "", "no_cut_lines": False, "no_maths": False,
+    "watermark": "",
     "format": "pdf", "output": None,
 }
 _FLOAT_KEYS = {"p2s", "ri", "ro", "measured_x", "measured_y",
@@ -1393,7 +1601,7 @@ _FLOAT_KEYS = {"p2s", "ri", "ro", "measured_x", "measured_y",
 _CHOICE_KEYS = {"alignment": ALIGNMENTS, "standard": tuple(GROOVE_STANDARDS),
                 "paper": tuple(PAPER), "format": ("pdf", "svg")}
 _STR_KEYS = {"label", "title", "watermark", "output"}
-_BOOL_KEYS = {"left_handed", "no_cut_lines"}
+_BOOL_KEYS = {"left_handed", "no_cut_lines", "no_maths"}
 #: Keys a config file may use besides the settings: effective_length and
 #: overhang let the script derive P2S = effective_length - overhang.
 _EXTRA_KEYS = {"effective_length", "overhang"}
@@ -1776,6 +1984,29 @@ def print_manual_check(manual: dict, al: Alignment, geo: ArmGeometry) -> None:
               f"Δ {diff:.2f}{unit if unit == '°' else ' ' + unit}")
 
 
+def _maths_self_checks() -> List[Tuple[str, bool]]:
+    """The printed maths summary fits, clear of the drawing, on both paper
+    sizes and both arm hands (P2S 222 mm, Löfgren A), and every alignment
+    has a printed null-point rule."""
+    checks = []
+    ri, ro = GROOVE_STANDARDS["iec"]
+    al = solve_nulls("lofgren-a", ri, ro)
+    geo = solve_arm(222.0, al.n1, al.n2)
+    for paper in PAPER:
+        for hand in (1, -1):
+            sh = Sheet(paper, 100.0, 100.0, hand)
+            draw_pivot_arrow(sh, geo.p2s, "", al.name)
+            draw_null_grids(sh, geo, al, 16)
+            ok = draw_maths(sh, "lofgren-a", al, geo, ri, ro, 16,
+                            BOTTOM_CUT_Y + 3.0)
+            plt.close(sh.fig)
+            checks.append((f"maths summary fits ({paper}, "
+                           f"{'right' if hand > 0 else 'left'}-hand)", ok))
+    checks.append(("maths summary: a null-point rule for every alignment",
+                   all(a in NULL_RULES for a in ALIGNMENTS)))
+    return checks
+
+
 def _config_self_checks() -> List[Tuple[str, bool]]:
     """Config-file checks for run_self_test(), using temporary files."""
     import tempfile
@@ -1902,6 +2133,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--title", help="free text, e.g. arm/cartridge")
     ap.add_argument("--no-cut-lines", action="store_true",
                     help="leave out the two 'CUT HERE' lines")
+    ap.add_argument("--no-maths", action="store_true",
+                    help="leave out the summary of the maths printed on the "
+                         "protractor")
     ap.add_argument("--watermark",
                     help='diagonal watermark text, e.g. "DO NOT USE: EXAMPLE ONLY"')
     ap.add_argument("--format", choices=["pdf", "svg"],

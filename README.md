@@ -30,6 +30,7 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
 - **Quick overhang gauge:** the stylus arc continues (dashed) to the pivot–spindle axis, where it crosses three short lines at the calculated overhang (bold) and ±1 mm, for a fast first setting before the fine alignment at the nulls
 - **Cut lines:** two dash-dot **✂ CUT HERE** lines separate the protractor from the printed notes, so it lies flat on the platter. One runs just below the header. The other runs above the tables, then curves up outside the alignment grids to the edge of the page.
 - **Identification on the cut-out part:** your `--title` (for example the arm name) and the alignment name are repeated in small print beside the pivot arrow, so the protractor still says what it is once the header is cut off. If the sheet came from a config file, that file's name is printed there too.
+- **The maths, printed on the protractor:** a short "How this sheet is computed" block on the cut-out part gives the rule for your alignment's null points and the formulas for effective length, overhang, offset angle, tracking error, the arc and the grids, each with this sheet's numbers. The script places it where it clears every line and label, on Letter and A4 and for both arm hands; `--no-maths` leaves it out. The full derivation is in [The maths](#the-maths).
 - **Configuration files:** keep each arm's settings in a `.json` (primary), `.toml` or `.md` file and run `--config my_arm.json`. One file can make several sheets, for example the same arm in three alignments. The script also reads **phono-calibration-library** tonearm records directly. See [Configuration files](#configuration-files).
 - Letter or A4 paper, right- or left-hand arms, PDF or SVG output
 
@@ -433,6 +434,7 @@ Tracking error  :
 | `--grid-half` | `16` | Half-size of each null-point grid, mm |
 | `--title` | | Free text, for example arm and cartridge. Printed in the header, and in small print on the cut-out protractor. |
 | `--no-cut-lines` | off | Leave out the two CUT HERE lines |
+| `--no-maths` | off | Leave out the "How this sheet is computed" summary printed on the protractor |
 | `--watermark` | | Diagonal watermark text, for example `"DO NOT USE: EXAMPLE ONLY"` (used for the demo sheet in `examples/`) |
 | `--format` | `pdf` | `pdf` or `svg` |
 | `-o`, `--output` | auto | Output file name |
@@ -461,7 +463,7 @@ This makes every sheet reproducible: the file records exactly what a printed pro
 
 ### Settings
 
-The keys are the command-line option names with `-` written as `_`: `p2s`, `alignment`, `nulls`, `label`, `standard`, `ri`, `ro`, `paper`, `left_handed`, `measured_x`, `measured_y`, `grid_half`, `title`, `no_cut_lines`, `watermark`, `format`, `output`. See [All options](#all-options).
+The keys are the command-line option names with `-` written as `_`: `p2s`, `alignment`, `nulls`, `label`, `standard`, `ri`, `ro`, `paper`, `left_handed`, `measured_x`, `measured_y`, `grid_half`, `title`, `no_cut_lines`, `no_maths`, `watermark`, `format`, `output`. See [All options](#all-options).
 
 Two extra keys let you copy figures straight from a spec sheet. If `p2s` isn't given, the script works out `P2S = effective_length − overhang`:
 
@@ -590,6 +592,8 @@ Whichever printer you use, do the ruler and caliper checks on the first print.
 
 ## The maths
 
+Each sheet carries a short version of this section on the cut-out protractor, under **How this sheet is computed**: the null-point rule for the chosen alignment, then the arm, tracking-error, arc and grid formulas, filled in with that sheet's numbers. The script tries it below and then beside the label by the pivot arrow, at 5.6, 5.2 and 4.8 pt, and keeps the first spot that stays clear of the arc, the grids and all other text. If none is clear, it prints a note and leaves the summary out. In tests it fitted every alignment for P2S 200 to 320 mm, on Letter and A4, for both arm hands.
+
 Null points come from the standard Löfgren / Baerwald / Stevenson analysis. Weighted tracking distortion is proportional to
 
 ```
@@ -633,9 +637,9 @@ tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 | Löfgren C | `lofgren_c_exact` (Eqs. 27–28), `lofgren_c_perfect` (numerical), `nulls_from_offset` (Eq. 31), `nulls_lofgren_c` (solves L from P2S) |
 | Exact arm geometry | `arm_geometry` / `solve_arm`, `tracking_error_deg`, `stylus_xy`, `tracking_error_table` |
 | Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
-| Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, rulers, card, tables, watermark … |
+| Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, `draw_maths` (the printed maths summary; text per alignment in `NULL_RULES`), rulers, card, tables, watermark … |
 | Orchestration | `build()`: solve → report → draw → save |
-| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang, and config files (library mapping, jobs and precedence, Markdown blocks, write-config round trips, rejected bad input) |
+| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang, the printed maths summary fitting on both papers and arm hands, and config files (library mapping, jobs and precedence, Markdown blocks, write-config round trips, rejected bad input) |
 | Configuration files | `load_config` (JSON, TOML, Markdown), `settings_from_library` (library records), `resolve_settings` (precedence and jobs), `write_config`, `print_manual_check` |
 | Command line | `build_parser`, `parse_args`, `validate_args`, `main` (returns an exit code) |
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.8.0] - 2026-12-16
+
+### Added
+- **"How this sheet is computed"**: a short summary of the maths printed on the cut-out protractor. It gives the rule behind the chosen alignment's null points (Löfgren A, Löfgren B, Löfgren C, Löfgren C numerical, Stevenson, UNI-DIN or custom) and the formulas for effective length, overhang, offset angle, tracking error, the stylus arc and the null grids, each filled in with the sheet's own numbers. Suggested by cport101.
+- The script places the summary automatically, below or beside the label by the pivot arrow, at the largest font size (5.6, 5.2 or 4.8 pt) that keeps it clear of the arc, the grids and all other text. It mirrors for left-hand arms. If no spot is clear, it prints a note and leaves the summary out. Tested for every alignment, P2S 200 to 320 mm, Letter and A4, and both arm hands.
+- `--no-maths` (config key `no_maths`) leaves the summary out.
+- 5 self-test checks: the summary fits on Letter and A4 for both arm hands, and every alignment has a printed null-point rule (41 checks in total).
+
+### Changed
+- The example sheet and README preview image in `examples/` were regenerated to show the summary.
+
 ## [1.7.0] - 2026-12-14
 
 ### Added
