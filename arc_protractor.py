@@ -229,7 +229,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.10.2"
+__version__ = "1.10.3"
 
 import argparse
 import json
@@ -2146,6 +2146,10 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
     * Baerwald's two worked examples (1941, pp. 615-616 and 620) come back
       from solve_arm(): offset, overhang, inner-null radius x0 and peak
       weighted error.
+    * Löfgren (1938): Eqs. 40 and 42 (a2 and p for least peak distortion)
+      equal nulls_lofgren_a(); his table of P2S and overhang for arm
+      lengths 20-27 cm comes back; Eq. 48 (a2 for a given p) is the a2 of
+      lofgren_c_exact(); and the constants of his Eq. 49a come back.
     * Hickman (2023): Eqs. 25-26 (Löfgren A a2 and p) and Eq. 56 (his form
       of Jovanovic's Löfgren C offset) equal the script's formulas, and
       both columns of his Table 1 (analytic and numerical Löfgren C, L 20
@@ -2240,6 +2244,38 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
              for x0, x2, want in ((2.500, 5.719, 4.684), (2.375, 5.719, 4.606),
                                   (2.250, 5.719, 4.522), (2.125, 3.281, 3.001)))
     checks.append(("Stevenson (1966) Table 2, designs 1A, 1B, 1C and 2", ok))
+    # Löfgren (Akustische Zeitschrift, 1938), section 6, in cm, for his
+    # groove radii 5.0 and 14.5 cm. Eqs. 40 and 42 for least peak
+    # distortion; then his table of P2S D and overhang g for arm length R.
+    g1, g2 = 50.0, 145.0
+    l1, l2 = nulls_lofgren_a(g1, g2)
+    den = 4 * g1 * g2 + (g1 + g2) ** 2
+    ok = (abs(l1 * l2 - 8 * (g1 * g2) ** 2 / den) < 1e-8
+          and abs((l1 + l2) / 2 - 4 * g1 * g2 * (g1 + g2) / den) < 1e-10)
+    for big_r, big_d, over in ((20, 18.4, 1.6), (22, 20.5, 1.5),
+                               (23.5, 22.1, 1.4), (25, 23.7, 1.3),
+                               (27, 25.8, 1.2)):
+        m = math.sqrt((big_r * 10.0) ** 2 - l1 * l2)  # Eq. 39
+        geo = solve_arm(m, l1, l2)
+        ok = ok and (abs(geo.effective_length - big_r * 10.0) < 1e-9
+                     and abs(round(m / 10.0, 1) - big_d) < 1e-9
+                     and abs(round(geo.overhang / 10.0, 1) - over) < 1e-9)
+    checks.append(("Löfgren (1938) Eqs. 39-42 and his D, g table "
+                   "(R 20-27 cm) = nulls_lofgren_a, solve_arm", ok))
+    # Eq. 48: a2 that minimises the RMS distortion for a given p (Löfgren
+    # B), which Jovanovic (Eq. 28) and the script use for Löfgren C; and
+    # Eq. 49a, g = 6.89 (p - 3.72) / R in cm.
+    qg = g1 * g1 + g1 * g2 + g2 * g2
+    ok = True
+    for big_l in (200.0, 250.0, 300.0):
+        pc, ac = lofgren_c_exact(big_l, r1, r2)
+        e48 = (3 * r1 * r2 * (pc * (r1 + r2) - r1 * r2)
+               / (r1 * r1 + r1 * r2 + r2 * r2))
+        ok = ok and abs(ac - e48) < 1e-8
+    ok = (ok and abs(3 * g1 * g2 * (g1 + g2) / (2 * qg) / 10.0 - 6.89) < 0.005
+          and abs(g1 * g2 / (g1 + g2) / 10.0 - 3.72) < 0.005)
+    checks.append(("Löfgren (1938) Eq. 48 = a2 of lofgren_c_exact; "
+                   "Eq. 49a constants 6.89 and 3.72 cm", ok))
     # Hickman (J. Audio Eng. Soc. 2023), Löfgren A with small-angle
     # approximations: a2 and p from Eqs. 25-26.
     g6 = 4 * r1 * r2 + (r1 + r2) ** 2

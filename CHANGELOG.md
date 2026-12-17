@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.10.3] - 2026-12-17
+
+### Added
+- 2 self-test checks against Löfgren's 1938 original in German, supplied by cport101: his Eqs. 39–42 give the script's Löfgren A null points, and his table of P2S and overhang for arm lengths 20–27 cm comes back; his Eq. 48 is the `a²` the script uses for Löfgren C, and the constants of his Eq. 49a come back. 60 checks in total.
+
+### Changed
+- README Sources: Löfgren is now cited from the German original, read in full, with the English translation noted as agreeing on the criteria. The README now says that Löfgren gave Löfgren A in closed form in 1938, and explains that his own labels A, B and C in Abb. 4 differ from Dennes' names.
+
+### Fixed
+- Löfgren's title in the README: "… infolge Winkelabweichungen des Abtastorgans", not "… Winkelabweichung der Abtastnadel".
+
 ## [1.10.2] - 2026-12-17
 
 ### Added
