@@ -183,11 +183,23 @@ These are the values tabulated by Kearns (2010) and Rampelmann (2015) (see [Sour
 
 ## Installation
 
-You need **Python 3.8 or newer** and the **matplotlib** package. If you already use Python, the short version is:
+You need **Python 3.8 or newer**, **git**, and the **matplotlib** package (the script installs it for you in step 3 below).
+
+**Quick start.** First install git if you don't have it: download it from [git-scm.com/downloads](https://git-scm.com/downloads) and accept the default options. Then open a terminal (Windows: *Command Prompt* or *PowerShell*; Mac: *Terminal*) and type these lines one at a time:
 
 ```bash
+git clone https://github.com/cport101/phono-arc-protractor.git
+cd phono-arc-protractor
 python -m pip install -r requirements.txt
+python arc_protractor.py --p2s <your P2S in mm> --alignment lofgren-a
 ```
+
+1. The first line downloads the project into a new folder called `phono-arc-protractor`.
+2. The second line moves into that folder.
+3. The third line installs matplotlib, the one package the script needs.
+4. The last line makes your protractor. Replace `<your P2S in mm>` with your arm's pivot-to-spindle distance, for example `--p2s 222`. The PDF is saved in the same folder. If you don't know your P2S, see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance).
+
+On a Mac, type `python3` instead of `python` if `python` isn't found. To get a newer version later, run `cd phono-arc-protractor` and then `git pull`.
 
 New to Python? There are step-by-step guides below for [Windows 11](#step-by-step-for-first-time-python-users-windows-11) and [macOS](#step-by-step-for-first-time-python-users-macos-macbook-pro).
 

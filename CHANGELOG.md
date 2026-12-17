@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.9.1] - 2026-12-17
+
+### Changed
+- README: the Installation section now opens with a quick start covering installing git, `git clone`, `cd`, `pip install -r requirements.txt` and a first run, with a line explaining each step, so readers who stop at Installation can get going. Requested by cport101.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added
