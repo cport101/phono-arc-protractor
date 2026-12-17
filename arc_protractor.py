@@ -229,7 +229,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.10.1"
+__version__ = "1.10.2"
 
 import argparse
 import json
@@ -2146,6 +2146,10 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
     * Baerwald's two worked examples (1941, pp. 615-616 and 620) come back
       from solve_arm(): offset, overhang, inner-null radius x0 and peak
       weighted error.
+    * Hickman (2023): Eqs. 25-26 (Löfgren A a2 and p) and Eq. 56 (his form
+      of Jovanovic's Löfgren C offset) equal the script's formulas, and
+      both columns of his Table 1 (analytic and numerical Löfgren C, L 20
+      to 100 cm) come back to the six decimals (in cm) he prints.
     * Jovanovic Eqs. 13-14 (Löfgren's minimax offset and overhang as
       functions of L) equal solve_arm() on the Löfgren A null points.
     * Jovanovic Eq. 26 (approximate Löfgren C) equals nulls_lofgren_b().
@@ -2236,6 +2240,50 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
              for x0, x2, want in ((2.500, 5.719, 4.684), (2.375, 5.719, 4.606),
                                   (2.250, 5.719, 4.522), (2.125, 3.281, 3.001)))
     checks.append(("Stevenson (1966) Table 2, designs 1A, 1B, 1C and 2", ok))
+    # Hickman (J. Audio Eng. Soc. 2023), Löfgren A with small-angle
+    # approximations: a2 and p from Eqs. 25-26.
+    g6 = 4 * r1 * r2 + (r1 + r2) ** 2
+    ok = (abs(a1 * a2 - 8 * (r1 * r2) ** 2 / g6) < 1e-8
+          and abs((a1 + a2) / 2 - 4 * r1 * r2 * (r1 + r2) / g6) < 1e-10)
+    checks.append(("Hickman (2023) Eqs. 25-26 (Löfgren A) = nulls_lofgren_a",
+                   ok))
+    # Eq. 45 (p at infinite L) and Eq. 56 (p at length L).
+    q = r1 * r1 + r1 * r2 + r2 * r2
+    p_inf = (r1 * r2 * (2 * q * math.log(r2 / r1) - 3 * (r2 * r2 - r1 * r1))
+             / (r2 - r1) ** 3)
+    ok = abs(p_inf - 93.17852) < 1e-5
+    for L in (200.0, 250.0, 300.0, 1000.0):
+        x = 1 + r1 * r2 / (L * L)
+        p56 = 2 * p_inf / (x + math.sqrt(x * x - 4 * p_inf ** 2 / (L * L)))
+        ok = ok and abs(p56 - lofgren_c_exact(L, r1, r2)[0]) < 1e-9
+    checks.append(("Hickman (2023) Eqs. 45 and 56 = lofgren_c_exact "
+                   "(Jovanovic Eq. 27)", ok))
+    # Table 1, in cm: L, then p, a, R1null, R2null, each as (analytic,
+    # numerical). Analytic = lofgren_c_exact, numerical = lofgren_c_perfect.
+    table1 = (
+        (20, (9.279898, 9.288411), (8.995158, 9.000218),
+         (6.998749, 6.992620), (11.561047, 11.584203)),
+        (22, (9.287886, 9.294561), (9.002325, 9.006275),
+         (7.002504, 6.997635), (11.573269, 11.591487)),
+        (25, (9.295711, 9.300608), (9.009340, 9.012225),
+         (7.006163, 7.002543), (11.585260, 11.598672)),
+        (30, (9.303184, 9.306404), (9.016035, 9.017923),
+         (7.009639, 7.007226), (11.596729, 11.605582)),
+        (40, (9.309962, 9.311683), (9.022103, 9.023107),
+         (7.012777, 7.011472), (11.607148, 11.611894)),
+        (100, (9.316646, 9.316907), (9.028082, 9.028234),
+         (7.015858, 7.015657), (11.617435, 11.618157)),
+    )
+    ok = True
+    for L_cm, *cols in table1:
+        for i, solver in enumerate((lofgren_c_exact, lofgren_c_perfect)):
+            pp, aa = solver(L_cm * 10.0, r1, r2)
+            n1, n2 = nulls_from_offset(pp, aa)
+            got = (pp, math.sqrt(aa), n1, n2)
+            ok = ok and all(abs(g / 10.0 - col[i]) < 6e-7
+                            for g, col in zip(got, cols))
+    checks.append(("Hickman (2023) Table 1: Löfgren C analytic and numerical, "
+                   "L 20-100 cm", ok))
     # Dennes (24 June 2026), worked examples S1-19 to S1-27 and his
     # workbook: L = 250 mm, IEC radii. He fixes L; this program fixes P2S,
     # so each case is run at his mounting distance M and must give back his

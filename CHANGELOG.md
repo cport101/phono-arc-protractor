@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.2] - 2026-12-17
+
+### Added
+- 3 self-test checks against Hickman, "Analysis of Löfgren's Tonearm Optimization" (*J. Audio Eng. Soc.*, 2023), supplied by cport101: his Eqs. 25–26 give the script's Löfgren A null points; his Eqs. 45 and 56 give the same Löfgren C offset as the script's Jovanovic formula; and both columns of his Table 1 (Löfgren C by formula and by numerical optimisation, arm lengths 20 to 100 cm) come back to the six decimals he prints. 58 checks in total.
+
+### Changed
+- README Sources: Hickman is now cited from the paper itself, read in full, instead of through Dennes. No differences were found between his formulas or numbers and the script's.
+
 ## [1.10.1] - 2026-12-17
 
 ### Added
