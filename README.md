@@ -12,6 +12,7 @@ Generate a **printable, true-scale arc protractor** for aligning a phono cartrid
 
 - **Alignments**
   - `lofgren-a` (alias `baerwald`): equal peak distortion at the inner groove, the outer groove and between the nulls
+  - `lofgren-a-perfect`: the same aim, solved numerically for the exact tracking error and your arm's P2S (see [Exact Löfgren A](#exact-löfgren-a))
   - `lofgren-c`: lowest **average** distortion across the side, using Jovanovic's 2022 exact formulas, solved for your arm's P2S
   - `lofgren-c-perfect`: the same aim, but the true numerical optimum
   - `lofgren-b` (alias `lofgren-c-approx`): the widely published 70.29 / 116.60 mm null points, which are an *approximate* Löfgren C
@@ -155,6 +156,19 @@ If the music ends just 5 mm deeper than planned, Baerwald's end-of-side distorti
    - Sides ending well outside 60 mm: a larger `--ri` (for example `--ri 65`) concentrates accuracy where the music actually is.
 3. **Check the sheet.** The tracking-error table (on the sheet and in the terminal) has a row **"IG − 5 mm"**, showing the tracking error 5 mm inside the inner groove you chose. It's the first number to look at if your records are cut deep.
 
+### Exact Löfgren A
+
+Löfgren's minimax rule asks for equal distortion, with alternating sign, at the inner groove, between the nulls and at the outer groove. Baerwald's well-known formula for the null points (66.00 / 120.89 mm for IEC radii) solves that rule for Löfgren's very accurate *approximation* of the distortion, which is why the null points don't depend on arm length. `lofgren-a-perfect` solves the same rule for the exact expression, `tan(error) / r`, at your arm's P2S, the way Dennes computed his "Perfect" reference values. The difference is tiny, as Jovanovic (2022) says it should be:
+
+| P2S | `lofgren-a-perfect` null points | Overhang vs `lofgren-a` | Offset vs `lofgren-a` | Lower worst-case distortion |
+|---|---|---|---|---|
+| 200 mm | 65.97 / 121.07 mm | +0.020 mm | +0.020° | 0.7 % |
+| 222 mm | 65.98 / 121.04 mm | +0.015 mm | +0.015° | 0.6 % |
+| 250 mm | 65.98 / 121.01 mm | +0.011 mm | +0.011° | 0.4 % |
+| 300 mm | 65.99 / 120.97 mm | +0.006 mm | +0.006° | 0.3 % |
+
+The outer null moves by 0.08–0.16 mm, but overhang and offset change by only hundredths. `lofgren-a` stays the default because its null points are the ones every published Baerwald protractor uses. Choose `lofgren-a-perfect` if you want the strict optimum for your arm.
+
 ## Verified null points
 
 The values the script computes match the published figures:
@@ -165,7 +179,7 @@ The values the script computes match the published figures:
 | "Löfgren B" (approx. Löfgren C) | 70.29 / 116.60 mm | 67.41 / 114.86 mm |
 | Stevenson | 60.33 / 117.42 mm | 57.50 / 115.53 mm |
 
-The Löfgren C solvers reproduce every row of Tables 1 and 3 in Jovanovic's paper (arm lengths 220–300 mm): overhang, offset angle and null points, for both the "Exact" and "Perfect" methods. `--self-test` checks this.
+These are the values tabulated by Kearns (2010) and Rampelmann (2015) (see [Sources](#sources)). The Löfgren C solvers reproduce every row of Tables 1 and 3 in Jovanovic's paper (arm lengths 220–300 mm): overhang, offset angle and null points, for both the "Exact" and "Perfect" methods. `--self-test` checks this.
 
 ## Installation
 
@@ -422,7 +436,7 @@ Tracking error  :
 | Option | Default | Meaning |
 |---|---|---|
 | `--p2s` | *(required)* | Pivot-to-spindle (mounting) distance, mm. If it isn't listed: P2S = effective length − overhang (see [Finding your P2S](#finding-your-p2s-pivot-to-spindle-distance)) |
-| `--alignment` | `lofgren-a` | `lofgren-a`, `baerwald`, `lofgren-c`, `lofgren-c-perfect`, `lofgren-b`, `lofgren-c-approx`, `stevenson`, `uni-din`, `uni-din-alt`, `custom` (see [Choosing an alignment](#choosing-an-alignment)) |
+| `--alignment` | `lofgren-a` | `lofgren-a`, `baerwald`, `lofgren-a-perfect`, `lofgren-c`, `lofgren-c-perfect`, `lofgren-b`, `lofgren-c-approx`, `stevenson`, `uni-din`, `uni-din-alt`, `custom` (see [Choosing an alignment](#choosing-an-alignment)) |
 | `--nulls N1 N2` | | Null radii for `custom`, mm |
 | `--label` | | Name shown for a custom alignment |
 | `--standard` | `iec` | Groove-radius standard: `iec` or `din` |
@@ -602,7 +616,8 @@ f(r) = 1 − (n1 + n2)/r + n1·n2/r²
 
 For every alignment except Löfgren C, the null points depend only on the groove radii and the alignment criterion, not on arm length.
 
-- **Löfgren A:**  `n1,2 = 2·Ri·Ro / ((Ro + Ri) ± (Ro − Ri)/√2)`
+- **Löfgren A:**  `n1,2 = 2·Ri·Ro / ((Ro + Ri) ± (Ro − Ri)/√2)` (Baerwald 1941; Jovanovic 2022, Eq. 15). The script's arm geometry for these null points equals Löfgren's own offset and overhang formulas (Jovanovic Eqs. 13–14) exactly.
+- **Löfgren A, exact (`lofgren-a-perfect`):**  the same equal-peak rule for the exact weighted error `wte(r) = tan(δ(r)) / r` (Jovanovic Eq. 10), solved by Newton's method from the closed form: `wte(Ri) = −wte(Rm) = wte(Ro)`, where `Rm` is the extreme between the nulls
 - **"Löfgren B" (approximate Löfgren C):**  keep `S = n1 + n2` from Löfgren A, then choose `P = n1·n2` to minimise `∫ f(r)² dr` over `[Ri, Ro]`, which gives `P = (S·I₃ − I₂)/I₄`, where `Iₖ = ∫ r⁻ᵏ dr`. This is identical to Jovanovic's Eq. 26.
 - **Löfgren C (Jovanovic 2022, Eqs. 27–31):**  for effective length L, with `Q = R1² + R1R2 + R2²` and `K = 2Q·ln(R2/R1) − 3(R2² − R1²)`:
   ```
@@ -614,7 +629,7 @@ For every alignment except Löfgren C, the null points depend only on the groove
   Because `L² = P2S² + a²` and `a²` depends slightly on `L`, the script repeats the calculation, updating `L` each time, until it stops changing (a few steps).
 - **UNI-DIN:**  fixed null points (63.3 / 112.5 mm, or 63.49 / 109.52 mm for `uni-din-alt`), solved exactly like any other pair: `L = √(P2S² + n1·n2)`, overhang `= L − P2S`, offset `β = asin((n1 + n2)/(2L))`. For example, P2S 215 mm gives L 230.97 mm, overhang 15.97 mm and offset 22.37°.
 - **Löfgren C "Perfect":**  starting from the closed form, Newton's method minimises `∫ (tan δ(r) / r)² dr` using the exact tracking error δ(r)
-- **Stevenson:**  `n1 = Ri`; `n2` is solved numerically so the distortion at the outer groove equals the peak between the nulls
+- **Stevenson:**  `n1 = Ri`; `n2` is solved numerically so the distortion at the outer groove equals the peak between the nulls. This is the same as Stevenson's closed form (1966, Eq. 6) `n2 = Ri·Ro / ((2√2 − 2)·Ri + (3 − 2√2)·Ro)`, whose coefficients he printed as 0.8284 and 0.1716. Stevenson's own recommended design (1B) puts the inner zero at 2.375 in (60.33 mm, the RIAA innermost groove) but takes the outer groove at 5.719 in (145.26 mm), which gives 60.33 / 117.00 mm. The 117.42 mm in published Stevenson protractors comes from using 146.05 mm instead. Add `--ro 145.26` to get Stevenson's own values. He also showed that if you give the inner and outer groove limits instead of the inner zero, his method gives exactly Baerwald's Löfgren A null points.
 
 The arm geometry is then solved exactly. With D = P2S:
 
@@ -625,6 +640,57 @@ offset angle      β      = asin((n1 + n2) / (2L))
 tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 ```
 
+These are exact: they follow from the law of cosines in the triangle spindle–pivot–stylus (Jovanovic Eq. 1, with `L − H = D`). Setting ε = 0 at both null points gives `r² − 2rL·sin β + (L² − D²) = 0`, whose two roots are the null points, so `n1 + n2 = 2L·sin β` and `n1·n2 = L² − D²`. Löfgren's distortion shape above follows from his approximation `wte(r) ≈ ((r² + L² − D²)/(2rL) − sin β) / (r·cos β) = f(r) / (2L·cos β)`.
+
+The stylus arc on the sheet is the circle of radius L about the pivot, which is D from the spindle. It crosses the pivot–spindle axis L − D beyond the spindle, on the overhang line. At each null the bold grid line is the groove tangent, because zero tracking error means the cantilever (strictly, the stylus's vertical plane) lies along the tangent (Jovanovic, footnote 1).
+
+The tracking-error table shows `ε / r` in °/cm as its weighted error, as Löfgren's own text does (he takes tan ε ≈ ε). Jovanovic writes it with `tan ε`, as do the "Perfect" solvers here; for the few degrees involved the two differ by less than 0.05 %.
+
+**Groove radii.** The "IEC" pair 60.325 / 146.05 mm, used by Baerwald protractors and by Jovanovic, is the 4¾ in minimum and 11½ in maximum recorded diameter of RIAA Bulletin E4 (1963) and NAB (1964); IEC 98 (1958) had the same outer value. Later editions of IEC 60098 (1964, 1987, and the current 2020 edition 4.0) give a maximum recorded diameter of 292.6 mm (radius 146.3 mm) and no innermost radius. DIN 45547 (1981) gives the 57.5 mm inner radius; the 146.05 mm outer radius in the "DIN" pair is the protractor makers' convention. The script keeps the conventional pairs so that its null points match every published protractor. To design for the IEC 60098 outer radius, add `--ro 146.3`: Löfgren A then moves to 66.01 / 121.04 mm.
+
+## Sources
+
+Every formula in the script was checked against the sources below. "Read" means read in full for this check; the others are cited from the records or summaries named.
+
+**Primary papers**
+
+1. E. Löfgren, "Über die nichtlineare Verzerrung bei der Wiedergabe von Schallplatten infolge Winkelabweichung der Abtastnadel", *Akustische Zeitschrift*, vol. 3, pp. 350–362 (November 1938). English translation by K. Rampelmann, "On the Non-Linear Distortion in the Reproduction of Phonograph Records Caused by Angular Deviation of the Pickup Needle" (2008). Read in translation; the equations didn't survive text extraction, so the criteria were checked from the text and the formulas via Jovanovic (2022). Origin of the minimax (Löfgren A) and least-mean-squares (Löfgren B/C) criteria and of the weighted tracking error.
+2. H. G. Baerwald, "Analytic Treatment of Tracking Error and Notes on Optimal Pick-Up Design", *J. Soc. Motion Picture Eng.*, vol. 37, no. 12, pp. 591–622 (December 1941), [doi:10.5594/J09947](https://doi.org/10.5594/J09947). Not open access, so not read; its null-point formula is taken as reproduced in Jovanovic (2022), Eq. 15.
+3. J. K. Stevenson, "Pickup Arm Design", *Wireless World*, part 1 May 1966, pp. 214–218, and part 2 June 1966, p. 314 onwards ([May issue](https://www.worldradiohistory.com/UK/Wireless-World/60s/Wireless-World-1966-05.pdf), [June issue](https://worldradiohistory.com/UK/Wireless-World/60s/Wireless-World-1966-06.pdf)). Read in full. Stevenson weights the error by 1/x as Löfgren does (citing Baerwald), puts the inner zero at a chosen radius x0 and makes the distortion at the outer groove x2 equal the peak between the zeros. His Eq. 6 gives the outer zero as x0·x2 / (0.8284·x0 + 0.1716·x2). The script reproduces every design in his Table 2.
+4. V. M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (March 2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061). Read in full. Source of Eqs. 1, 10–15 and 26–31 and of Tables 1–3, all of which `--self-test` checks.
+
+**Analyses and reference values**
+
+5. G. F. Dennes, "An Analysis of Six Major Articles on Tonearm Alignment Optimisation and a Summary of Optimum Design Equations", Vinyl Engine (revised 2021). Cited via Jovanovic (2022); the site refused automated access. Origin of the names Löfgren B and C and of the numerical "Perfect" method used by `lofgren-a-perfect` and `lofgren-c-perfect`.
+6. B. Kearns, "Equations for Tonearm Alignment (revised)", Vinyl Asylum (25 January 2010), [audioasylum.com](https://www.audioasylum.com/messages/vinyl/883473/equations-for-tonearm-alignment-revised). Null points for Löfgren A, "Löfgren B" and Stevenson on both groove-radius pairs.
+7. K. Rampelmann, "Tonarmgeometrie" (Den Haag, May 2015), [PDF](https://aaanalog.de/s/Tonarmgeometrie-5_2015.pdf). IEC radii (citing IEC 98-1958), the DIN 57.5 mm inner radius, and the Löfgren A and B null points.
+8. K. Howard, "Arc Angles: Optimizing Tonearm Geometry", *Stereophile* (2010), [stereophile.com](https://www.stereophile.com/reference/arc_angles_optimizing_tonearm_geometry/index.html). The citations for Löfgren, Baerwald and Stevenson, and the IEC 60098 (1987) groove limits.
+
+**Standards** (groove radii)
+
+9. RIAA Bulletin E4, *Dimensional Standards for Disc Phonograph Records* (1963): 4¾ in minimum and 11½ in maximum recorded diameter for 12 in LPs, as reproduced at [aardvarkmastering.com](https://www.aardvarkmastering.com/riaa.htm).
+10. IEC 60098:2020 (edition 4.0), *Analogue audio disk records and reproducing equipment*, which replaces the 1987 third edition: clause 6.5, maximum recorded diameter 292.6 mm for types 3033 and 3045 ([preview](https://cdn.standards.iteh.ai/samples/102878/48fd576a16734fb2ab5d1d7b478dee94/IEC-60098-2020.pdf)).
+11. DIN 45547 (1981), stereo disc records: inner radius 57.5 mm. A comparison of the RIAA, NAB, IEC, DIN and JIS limits is at [Note on Record Specifications](http://www7a.biglobe.ne.jp/~yosh/recspecs.htm).
+
+**UNI-DIN**
+
+12. D. D. Brakemeier, "UNI-DIN – a new approach", Acoustical Systems (2016), [acoustical-systems.de](https://www.acoustical-systems.de/as-alignment-tools/smartractor/uni-din-a-new-approach/). The designer says the curve was "first designed – then calculated" and gives no formula or null-point values. The values the script uses (63.3 / 112.5 mm, alternative 63.49 / 109.52 mm) are the ones in circulation among protractor makers, so they can't be checked against a primary source.
+
+### What the check found
+
+| Item | Result |
+|---|---|
+| Tracking error, effective length, overhang, offset (law of cosines) | Matches Jovanovic Eq. 1 exactly |
+| Löfgren A null points | Match Baerwald's formula (Jovanovic Eq. 15) exactly |
+| Löfgren A offset and overhang for a given L | Match Löfgren's formulas (Jovanovic Eqs. 13–14) exactly |
+| "Löfgren B" null points | Match Jovanovic Eq. 26 exactly (it is an approximate Löfgren C, as the script already said) |
+| Löfgren C, "Exact" and "Perfect" | Match Jovanovic Eqs. 27–31 and Tables 1 and 3 |
+| Stevenson | Matches the published IEC and DIN null points and Stevenson's own Table 2. His recommended design used a 145.26 mm outer groove (null points 60.33 / 117.00 mm); published protractors use 146.05 mm (60.33 / 117.42 mm). Now explained in the docs |
+| Stylus arc, overhang line, null grids | Follow from the definitions above; no source disagrees |
+| Löfgren A for the exact error | **New:** Baerwald's formula is an approximation, so `lofgren-a-perfect` adds the exact optimum (differences of 0.006–0.02 mm in overhang) |
+| "IEC" groove radii | **Corrected in the docs:** 60.325 / 146.05 mm come from RIAA (1963) and NAB (1964), not the current IEC 60098, which gives an outer radius of 146.3 mm. The values are unchanged |
+| Baerwald's name | **Corrected:** H. G. Baerwald, not "Bernhard" |
+
 ## For developers: how the code is organised
 
 `arc_protractor.py` is one self-contained file. Its header contains a **pseudo-code summary of the program flow**, the geometry formulas and the coordinate conventions. Every function and class has a docstring, and the code uses type hints throughout.
@@ -633,13 +699,13 @@ tracking error    ε(r)   = asin((r² + n1·n2) / (2rL)) − β
 |---|---|
 | Constants | Groove standards, paper sizes, line weights, layout positions |
 | Data structures | `Alignment` (name + null radii), `ArmGeometry` (P2S, L, overhang, offset), `ErrorRow` |
-| Null-point solvers | `nulls_lofgren_a`, `nulls_lofgren_b`, `nulls_stevenson`, `solve_nulls`; UNI-DIN constants `UNI_DIN_NULLS`, `UNI_DIN_ALT_NULLS` |
+| Null-point solvers | `nulls_lofgren_a`, `nulls_lofgren_a_perfect` (exact minimax), `nulls_lofgren_b`, `nulls_stevenson`, `solve_nulls`; UNI-DIN constants `UNI_DIN_NULLS`, `UNI_DIN_ALT_NULLS` |
 | Löfgren C | `lofgren_c_exact` (Eqs. 27–28), `lofgren_c_perfect` (numerical), `nulls_from_offset` (Eq. 31), `nulls_lofgren_c` (solves L from P2S) |
 | Exact arm geometry | `arm_geometry` / `solve_arm`, `tracking_error_deg`, `stylus_xy`, `tracking_error_table` |
 | Drawing surface | `Sheet`: a page with millimetre coordinates and per-axis printer calibration |
 | Drawing functions | `draw_spindle`, `draw_overhang_gauge`, `draw_stylus_arc`, `draw_null_grids`, `draw_cut_lines`, `draw_maths` (the printed maths summary; text per alignment in `NULL_RULES`), rulers, card, tables, watermark … |
 | Orchestration | `build()`: solve → report → draw → save |
-| Self-test | `run_self_test()`: published null points, Jovanovic Tables 1 and 3, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang, the printed maths summary fitting on both papers and arm hands, and config files (library mapping, jobs and precedence, Markdown blocks, write-config round trips, rejected bad input) |
+| Self-test | `run_self_test()`: published null points, Jovanovic Eqs. 13–15 and 26 and Tables 1 and 3, the exact Löfgren A optimum, the UNI-DIN worked example and its Löfgren A equivalents, zero error at the nulls, arc/overhang consistency, P2S = L − overhang, the printed maths summary fitting on both papers and arm hands, and config files (library mapping, jobs and precedence, Markdown blocks, write-config round trips, rejected bad input) |
 | Configuration files | `load_config` (JSON, TOML, Markdown), `settings_from_library` (library records), `resolve_settings` (precedence and jobs), `write_config`, `print_manual_check` |
 | Command line | `build_parser`, `parse_args`, `validate_args`, `main` (returns an exit code) |
 
@@ -653,7 +719,7 @@ Check your printed protractor before you use it. Accuracy depends on your printe
 
 - **Idea, requirements, direction and testing:** [cport101](https://github.com/cport101). The project grew out of a vinyl playback measurement and setup workbench, where a protractor that prints accurately for any P2S and alignment was needed.
 - **Code and documentation (generator / author):** **Claude**, a large language model by [Anthropic](https://www.anthropic.com), via claude.ai. Claude wrote the script, the geometry solvers and this README from cport101's specification and feedback.
-- **Alignment theory:** Erik Löfgren (1938), Bernhard Baerwald (1941), Stevenson (1966), Graeme Dennes (alignment naming and the "Perfect" numerical method), and Vladan M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061) (Löfgren C formulas), and Dietrich Brakemeier, Acoustical Systems (UNI-DIN).
+- **Alignment theory:** Erik Löfgren (1938), H. G. Baerwald (1941), J. K. Stevenson (1966), Graeme Dennes (alignment naming and the "Perfect" numerical method), and Vladan M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061) (Löfgren C formulas), and Dietrich Brakemeier, Acoustical Systems (UNI-DIN).
 - **UNI-DIN feature:** requested by cport101, who supplied the formulas and worked example; implemented by Claude.
 - **Löfgren C feature:** requested by cport101, implemented by Claude from Jovanovic's paper.
 

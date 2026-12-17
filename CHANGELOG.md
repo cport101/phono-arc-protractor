@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.0] - 2026-12-17
+
+### Added
+- README section **Sources**: full citations for every formula and constant (Löfgren 1938, Baerwald 1941, Stevenson 1966, Jovanovic 2022, Dennes, Kearns, Rampelmann, Howard, RIAA Bulletin E4, IEC 60098:2020, DIN 45547, Acoustical Systems), with what each was used for and whether it was read in full, plus a table of what the check found. Requested by cport101.
+- `--alignment lofgren-a-perfect`: Löfgren's minimax rule solved numerically for the exact weighted tracking error at your P2S (Dennes' "Perfect" method). Null points move by 0.08–0.16 mm at most, and overhang and offset by 0.006–0.02 mm and 0.006–0.02°. `lofgren-a` stays the default.
+- README subsection "Exact Löfgren A", and a derivation of the arm formulas, the arc and the grids in "The maths".
+- 6 self-test checks against the sources: Jovanovic Eq. 15 (Baerwald), Eqs. 13–14 (Löfgren's offset and overhang), Eq. 26 ("Löfgren B"), Stevenson's own Table 2 (1966), the exact Löfgren A optimum, and the DIN Stevenson null points (47 checks in total).
+- README: Stevenson's closed form, and the note that his own recommended design used a 145.26 mm outer groove (60.33 / 117.00 mm) where published protractors use 146.05 mm (60.33 / 117.42 mm).
+
+### Fixed
+- Baerwald's initials: H. G. Baerwald (the README said "Bernhard").
+- Documentation of the groove radii. The pair called "IEC" (60.325 / 146.05 mm) comes from RIAA Bulletin E4 (1963) and NAB (1964); the current IEC 60098 gives an outer radius of 146.3 mm and no inner radius. The values themselves are unchanged, so sheets still match published protractors.
+
 ## [1.8.0] - 2026-12-16
 
 ### Added

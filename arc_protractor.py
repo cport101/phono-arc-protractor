@@ -45,6 +45,8 @@ Program flow (pseudo-code)
         ri, ro       <- groove radii              # IEC / DIN / --ri --ro
         name, n1, n2 <- solve_nulls(alignment, ri, ro, P2S)
                           lofgren-a : closed form (equal peak distortion)
+                          lofgren-a-perfect : same criterion for the exact
+                                      error; Newton's method from lofgren-a
                           lofgren-b : approx. Löfgren C (Eq. 26; S fixed)
                           lofgren-c : repeat  L <- sqrt(P2S^2 + a2)
                                         (p, a2) <- Jovanovic Eqs. 27-28 at L
@@ -89,12 +91,16 @@ weighted tracking distortion is proportional to
 
     f(r) = 1 - (n1 + n2)/r + n1*n2/r^2
 
-For all alignments except Löfgren C, the null points depend only on the
-inner and outer groove radii, not on arm length:
+For all alignments except Löfgren C and lofgren-a-perfect, the null points
+depend only on the inner and outer groove radii, not on arm length:
 
   * lofgren-a  (a.k.a. Baerwald) - "minimax": the three distortion peaks (inner
                groove, between the nulls, outer groove) are made equal, so
-               the WORST-case distortion is as low as possible
+               the WORST-case distortion is as low as possible. Baerwald's
+               closed form for Löfgren's approximation of the error.
+  * lofgren-a-perfect - the same criterion solved numerically for the exact
+               error (Dennes' "Perfect" method); nulls about 0.02 mm lower
+               and 0.08-0.16 mm higher than lofgren-a, depending on P2S
   * lofgren-b  - the 70.29/116.60 mm (IEC) null points sold as "Löfgren B".
                Jovanovic (2022) shows these are an APPROXIMATE Löfgren C
                (his Eq. 26); alias lofgren-c-approx
@@ -217,7 +223,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 import argparse
 import json
@@ -244,6 +250,13 @@ Point = Tuple[float, float]
 MM_PER_INCH = 25.4
 
 #: Groove-radius standards: name -> (inner groove radius, outer groove radius), mm
+#: "iec" is the pair every published protractor calls IEC: 4 3/4 in and
+#: 11 1/2 in diameters, from RIAA Bulletin E4 (1963) and NAB (1964), and IEC
+#: 98 (1958) for the outer radius. Later editions of IEC 60098 (1964, 1987,
+#: 2020) give a 292.6 mm maximum recorded diameter (radius 146.3 mm) and no
+#: innermost radius. "din" takes its 57.5 mm inner radius from DIN 45547
+#: (1981); its 146.05 mm outer radius is the protractor makers' convention.
+#: See the README section "Sources" for the references.
 GROOVE_STANDARDS = {
     "iec": (60.325, 146.05),
     "din": (57.5, 146.05),
@@ -255,7 +268,8 @@ PAPER = {
     "a4": (210.0, 297.0),
 }
 
-ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-b", "lofgren-c-approx",
+ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-a-perfect", "lofgren-b",
+              "lofgren-c-approx",
               "lofgren-c", "lofgren-c-perfect", "stevenson", "uni-din",
               "uni-din-alt", "custom")
 
@@ -553,6 +567,82 @@ def lofgren_c_perfect(L: float, ri: float, ro: float) -> Tuple[float, float]:
     return x[0], x[1]
 
 
+# ----------------------------------------------------------------------------
+# Löfgren A, exact ("Perfect") - the minimax optimum of the EXACT weighted
+# tracking error, found numerically.
+#
+# Löfgren's minimax criterion (1938) asks that the weighted tracking error
+# wte(r) = tan(delta(r)) / r have equal magnitude, with alternating sign, at
+# the inner groove, at its interior extreme between the nulls, and at the
+# outer groove. Baerwald's closed form for the null radii (1941; Jovanovic
+# 2022 Eq. 15), used by nulls_lofgren_a(), solves this for Löfgren's
+# approximation of wte (Jovanovic Eq. 11), which makes the null radii
+# independent of arm length. Solving it for the exact wte (Jovanovic Eq. 10)
+# instead, as Dennes did numerically ("Perfect"), moves the outer null by
+# about +0.08 to +0.16 mm and the inner null by about -0.01 to -0.02 mm for
+# P2S 300 to 200 mm, and changes overhang and offset by under 0.02 mm and
+# 0.02 degrees: well within Jovanovic's statement that the closed form is
+# accurate "for probably all practical purposes".
+# ----------------------------------------------------------------------------
+def _exact_wte(r: np.ndarray, d: float, n1: float, n2: float) -> np.ndarray:
+    """Exact weighted tracking error tan(delta)/r for P2S d and nulls n1, n2
+    (Jovanovic Eq. 10, with L and beta from arm_geometry())."""
+    L = math.sqrt(d * d + n1 * n2)
+    beta = math.asin((n1 + n2) / (2.0 * L))
+    return np.tan(np.arcsin((r * r + L * L - d * d) / (2.0 * r * L)) - beta) / r
+
+
+def _interior_extreme(d: float, n1: float, n2: float) -> float:
+    """Value of the exact wte at its extreme between the nulls."""
+    r = np.linspace(n1, n2, 801)
+    w = _exact_wte(r, d, n1, n2)
+    i = int(np.argmax(np.abs(w)))
+    lo, hi = r[max(i - 1, 0)], r[min(i + 1, len(r) - 1)]
+    g = (math.sqrt(5.0) - 1.0) / 2.0  # golden-section refinement
+    a, b = hi - g * (hi - lo), lo + g * (hi - lo)
+    for _ in range(60):
+        fa = abs(float(_exact_wte(np.array([a]), d, n1, n2)[0]))
+        fb = abs(float(_exact_wte(np.array([b]), d, n1, n2)[0]))
+        if fa > fb:
+            hi, b = b, a
+            a = hi - g * (hi - lo)
+        else:
+            lo, a = a, b
+            b = lo + g * (hi - lo)
+    return float(_exact_wte(np.array([(lo + hi) / 2.0]), d, n1, n2)[0])
+
+
+def nulls_lofgren_a_perfect(d: float, ri: float,
+                            ro: float) -> Tuple[float, float]:
+    """Exact Löfgren A null points for an arm mounted at P2S = d.
+
+    Solves the equal-ripple conditions
+        wte(ri) = -wte(rm) = wte(ro)
+    for the exact wte (see the section comment) by Newton's method with
+    finite-difference derivatives, started from Baerwald's closed form.
+
+    Returns:
+        (n1, n2) with n1 < n2, mm.
+    """
+    def resid(n1: float, n2: float) -> np.ndarray:
+        """Equal-ripple residuals, scaled to be of order one."""
+        m = _interior_extreme(d, n1, n2)
+        e = _exact_wte(np.array([ri, ro]), d, n1, n2)
+        return np.array([e[0] + m, e[1] + m]) * 1e4
+
+    x = np.array(nulls_lofgren_a(ri, ro))
+    h = 1e-4  # mm
+    for _ in range(30):
+        f0 = resid(*x)
+        jac = np.column_stack([(resid(x[0] + h, x[1]) - f0) / h,
+                               (resid(x[0], x[1] + h) - f0) / h])
+        step = np.linalg.solve(jac, f0)
+        x = x - step
+        if np.max(np.abs(step)) < 1e-7:
+            break
+    return float(x[0]), float(x[1])
+
+
 def nulls_from_offset(p: float, a2: float) -> Tuple[float, float]:
     """Null radii from linear offset p and a2 (Jovanovic Eq. 31):
     R01/02 = p -/+ sqrt(p^2 - a2)."""
@@ -611,6 +701,11 @@ def solve_nulls(alignment: str, ri: float, ro: float,
     """
     if alignment in ("lofgren-a", "baerwald"):
         return Alignment("Löfgren A (Baerwald)", *nulls_lofgren_a(ri, ro))
+    if alignment == "lofgren-a-perfect":
+        if p2s is None:
+            raise ValueError("exact Löfgren A needs the P2S distance")
+        return Alignment("Löfgren A (exact, numerical)",
+                         *nulls_lofgren_a_perfect(p2s, ri, ro))
     if alignment in ("lofgren-b", "lofgren-c-approx"):
         return Alignment("Löfgren B (approx. Löfgren C)",
                          *nulls_lofgren_b(ri, ro))
@@ -1077,6 +1172,10 @@ MATHS_INDENT = 3.0  # indent of continuation lines, mm
 #: How each alignment's null points are found (mathtext), one or two lines,
 #: each about 65 characters at most. The first follows "1  Null points: ".
 NULL_RULES = {
+    "lofgren-a-perfect": (r"Löfgren A, exact: $\tan e(r)\,/\,r$ equal and "
+                          r"opposite at $r_i$, $r_o$ and between",
+                          r"the nulls, solved numerically for this $D$ "
+                          "(Dennes' “Perfect” method)"),
     "lofgren-a": (r"Löfgren A, equal peak distortion at $r_i$, $r_o$",
                   r"and between the nulls:  "
                   r"$n_{1,2} = 2r_ir_o\,/\,((r_o+r_i) \pm (r_o-r_i)/\sqrt{2})$"),
@@ -1479,6 +1578,7 @@ def run_self_test() -> bool:
         (nulls_lofgren_b, "iec", 70.28, 116.60, 0.02),
         (nulls_lofgren_b, "din", 67.41, 114.86, 0.02),
         (nulls_stevenson, "iec", 60.325, 117.42, 0.01),
+        (nulls_stevenson, "din", 57.50, 115.53, 0.01),  # Kearns (2010)
     ]
     for solver, std, e1, e2, tol in published:
         n1, n2 = solver(*GROOVE_STANDARDS[std])
@@ -1554,6 +1654,7 @@ def run_self_test() -> bool:
         checks.append((f"P2S {d:g}: P2S = effective length - overhang",
                        near(d, L - geo.overhang, 1e-9)))
 
+    checks.extend(_source_self_checks())
     checks.extend(_maths_self_checks())
     checks.extend(_config_self_checks())
 
@@ -1982,6 +2083,70 @@ def print_manual_check(manual: dict, al: Alignment, geo: ArmGeometry) -> None:
     for name, printed, computed, diff, unit in rows:
         print(f"  {name:<17} manual {printed:<16} computed {computed:<16} "
               f"Δ {diff:.2f}{unit if unit == '°' else ' ' + unit}")
+
+
+def _source_self_checks() -> List[Tuple[str, bool]]:
+    """Formulas checked against the primary sources (see README "Sources").
+
+    * Jovanovic (2022) Eq. 15 (Baerwald's null radii) equals
+      nulls_lofgren_a().
+    * Jovanovic Eqs. 13-14 (Löfgren's minimax offset and overhang as
+      functions of L) equal solve_arm() on the Löfgren A null points.
+    * Jovanovic Eq. 26 (approximate Löfgren C) equals nulls_lofgren_b().
+    * nulls_stevenson() reproduces Stevenson's own Table 2 (1966).
+    * lofgren-a-perfect meets the exact equal-ripple condition, has a lower
+      peak weighted error than the closed form, and stays within Jovanovic's
+      0.2 mm / 0.2 degree bound of it.
+    """
+    checks = []
+    r1, r2 = GROOVE_STANDARDS["iec"]
+    k = 1.0 / math.sqrt(2.0)
+    e15 = (2 * r1 * r2 / ((1 + k) * r2 + (1 - k) * r1),
+           2 * r1 * r2 / ((1 - k) * r2 + (1 + k) * r1))
+    a1, a2 = nulls_lofgren_a(r1, r2)
+    checks.append(("Jovanovic Eq. 15 (Baerwald) = nulls_lofgren_a",
+                   abs(e15[0] - a1) < 1e-9 and abs(e15[1] - a2) < 1e-9))
+    q6 = r1 * r1 + 6 * r1 * r2 + r2 * r2
+    ok = True
+    for L in (220.0, 240.0, 260.0, 280.0, 300.0):
+        beta = math.asin(4 * r1 * r2 * (r1 + r2) / (L * q6))  # Eq. 13
+        h = L - math.sqrt(L * L - 8 * r1 * r1 * r2 * r2 / q6)  # Eq. 14
+        geo = solve_arm(L - h, a1, a2)
+        ok = ok and (abs(geo.effective_length - L) < 1e-9
+                     and abs(geo.offset - beta) < 1e-12)
+    checks.append(("Jovanovic Eqs. 13-14 (Löfgren A offset, overhang) = "
+                   "solve_arm, L 220-300 mm", ok))
+    c = r1 * r2 / q6
+    sq = math.sqrt((7 * r1 ** 4 - 12 * r1 ** 3 * r2 + 10 * r1 ** 2 * r2 ** 2
+                    - 12 * r1 * r2 ** 3 + 7 * r2 ** 4)
+                   / (r1 * r1 + r1 * r2 + r2 * r2))
+    b1, b2 = nulls_lofgren_b(r1, r2)
+    checks.append(("Jovanovic Eq. 26 = nulls_lofgren_b",
+                   abs(c * (4 * (r1 + r2) - sq) - b1) < 1e-9
+                   and abs(c * (4 * (r1 + r2) + sq) - b2) < 1e-9))
+    ok = True
+    for d in (200.0, 222.0, 300.0):
+        p1, p2 = nulls_lofgren_a_perfect(d, r1, r2)
+        m = _interior_extreme(d, p1, p2)
+        e = _exact_wte(np.array([r1, r2]), d, p1, p2)
+        ripple = max(abs(e[0] + m), abs(e[1] + m)) < 1e-9 * abs(m) + 1e-12
+        rr = np.linspace(r1, r2, 20001)
+        better = (np.max(np.abs(_exact_wte(rr, d, p1, p2)))
+                  < np.max(np.abs(_exact_wte(rr, d, a1, a2))))
+        gp, ga = solve_arm(d, p1, p2), solve_arm(d, a1, a2)
+        close = (abs(gp.overhang - ga.overhang) < 0.2
+                 and abs(gp.offset_deg - ga.offset_deg) < 0.2)
+        ok = ok and ripple and better and close
+    # Stevenson (Wireless World, June 1966), Table 2: zero-error radius x0'
+    # for designs 1A-1C and 2, given x0 and x2 in inches.
+    ok = all(abs(nulls_stevenson(x0 * MM_PER_INCH, x2 * MM_PER_INCH)[1]
+                 / MM_PER_INCH - want) < 0.0011
+             for x0, x2, want in ((2.500, 5.719, 4.684), (2.375, 5.719, 4.606),
+                                  (2.250, 5.719, 4.522), (2.125, 3.281, 3.001)))
+    checks.append(("Stevenson (1966) Table 2, designs 1A, 1B, 1C and 2", ok))
+    checks.append(("lofgren-a-perfect: equal ripple, lower peak, within "
+                   "0.2 mm / 0.2° of closed form (P2S 200/222/300)", ok))
+    return checks
 
 
 def _maths_self_checks() -> List[Tuple[str, bool]]:
