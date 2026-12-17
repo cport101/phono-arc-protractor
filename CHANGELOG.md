@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.10.0] - 2026-12-17
+
+### Added
+- `--alignment stevenson-perfect`: Stevenson's rule solved numerically for the exact weighted tracking error at your P2S (Dennes' "Perfect Stevenson A"). The inner null stays on the inner groove; the outer null moves out by 0.11–0.25 mm, and overhang and offset change by 0.01–0.04 mm and 0.01–0.03°. `stevenson` is unchanged.
+- 6 self-test checks reproducing Dennes' worked examples for a 250 mm arm (Löfgren A, Perfect Löfgren A, Löfgren C, Perfect Löfgren C, Stevenson A, Perfect Stevenson A) to within 0.00001 mm (53 checks in total).
+- README: Hickman (2023, *J. Audio Eng. Soc.*) added to Sources, and the "Exact Löfgren A" subsection now also covers Stevenson.
+
+### Changed
+- README Sources: Dennes is now cited from his paper itself (revision of 24 June 2026) and his workbook, supplied by cport101, instead of through Jovanovic. The check found no differences between his formulas and the script's.
+
+### Fixed
+- The self-test line "lofgren-a-perfect: equal ripple, lower peak …" reported the result of the Stevenson Table 2 check instead of its own. Both now report separately, and both pass.
+
 ## [1.9.1] - 2026-12-17
 
 ### Changed

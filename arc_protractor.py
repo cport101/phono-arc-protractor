@@ -55,6 +55,8 @@ Program flow (pseudo-code)
                           lofgren-c-perfect : same loop, but (p, a2) from a
                                       Newton minimisation of the exact error
                           stevenson : n1 = ri ; bisection for n2
+                          stevenson-perfect : n1 = ri ; secant method for
+                                      n2 with the exact error
                           uni-din   : fixed 63.3 / 112.5 (alt 63.49 / 109.52)
                           custom    : user's --nulls
         geo          <- solve_arm(P2S, n1, n2)    # exact L, overhang, offset
@@ -91,7 +93,8 @@ weighted tracking distortion is proportional to
 
     f(r) = 1 - (n1 + n2)/r + n1*n2/r^2
 
-For all alignments except Löfgren C and lofgren-a-perfect, the null points
+For all alignments except Löfgren C and the two exact ("perfect") minimax
+solvers, the null points
 depend only on the inner and outer groove radii, not on arm length:
 
   * lofgren-a  (a.k.a. Baerwald) - "minimax": the three distortion peaks (inner
@@ -108,6 +111,9 @@ depend only on the inner and outer groove radii, not on arm length:
                whole side is as low as possible (see below)
   * stevenson  - inner null placed at the innermost groove; lowest distortion
                at the end of the side
+  * stevenson-perfect - the same rule solved numerically for the exact
+               error (Dennes' "Perfect Stevenson A"); outer null 0.11-0.25 mm
+               higher than stevenson, depending on P2S
   * uni-din    - Dietrich Brakemeier's (Acoustical Systems) fixed null points
                63.3/112.5 mm: lower distortion over the inner two-thirds of
                the side, paid for at the start of the side (see below);
@@ -223,7 +229,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.9.1"
+__version__ = "1.10.0"
 
 import argparse
 import json
@@ -270,7 +276,8 @@ PAPER = {
 
 ALIGNMENTS = ("lofgren-a", "baerwald", "lofgren-a-perfect", "lofgren-b",
               "lofgren-c-approx",
-              "lofgren-c", "lofgren-c-perfect", "stevenson", "uni-din",
+              "lofgren-c", "lofgren-c-perfect", "stevenson",
+              "stevenson-perfect", "uni-din",
               "uni-din-alt", "custom")
 
 #: UNI-DIN null points (mm), Dietrich Brakemeier / Acoustical Systems.
@@ -643,6 +650,41 @@ def nulls_lofgren_a_perfect(d: float, ri: float,
     return float(x[0]), float(x[1])
 
 
+def nulls_stevenson_perfect(d: float, ri: float,
+                            ro: float) -> Tuple[float, float]:
+    """Exact Stevenson null points for an arm mounted at P2S = d.
+
+    Stevenson's rule with the exact weighted tracking error (Dennes'
+    "Perfect Stevenson A"): the inner null sits on the inner groove, n1 = ri
+    (the exact error is zero there, as at any null), and n2 is chosen so that
+        wte(ro) = -wte(rm)
+    where rm is the extreme of wte between the nulls. Solved by the secant
+    method, started from Stevenson's closed form.
+
+    Returns:
+        (n1, n2) with n1 = ri, mm.
+    """
+    n1 = ri
+
+    def resid(n2: float) -> float:
+        """Outer-groove error plus the mid-span extreme, scaled to order one."""
+        e = float(_exact_wte(np.array([ro]), d, n1, n2)[0])
+        return (e + _interior_extreme(d, n1, n2)) * 1e4
+
+    x0 = nulls_stevenson(ri, ro)[1]
+    x1 = x0 + 0.01
+    f0, f1 = resid(x0), resid(x1)
+    for _ in range(50):
+        if f1 == f0:
+            break
+        x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
+        x0, f0 = x1, f1
+        x1, f1 = x2, resid(x2)
+        if abs(x1 - x0) < 1e-10:
+            break
+    return n1, float(x1)
+
+
 def nulls_from_offset(p: float, a2: float) -> Tuple[float, float]:
     """Null radii from linear offset p and a2 (Jovanovic Eq. 31):
     R01/02 = p -/+ sqrt(p^2 - a2)."""
@@ -722,6 +764,11 @@ def solve_nulls(alignment: str, ri: float, ro: float,
         return Alignment("UNI-DIN alt. (63.49/109.52)", *UNI_DIN_ALT_NULLS)
     if alignment == "stevenson":
         return Alignment("Stevenson", *nulls_stevenson(ri, ro))
+    if alignment == "stevenson-perfect":
+        if p2s is None:
+            raise ValueError("exact Stevenson needs the P2S distance")
+        return Alignment("Stevenson (exact, numerical)",
+                         *nulls_stevenson_perfect(p2s, ri, ro))
     if alignment == "custom":
         if not custom:
             raise ValueError("--alignment custom requires --nulls N1 N2")
@@ -1192,6 +1239,10 @@ NULL_RULES = {
     "stevenson": (r"Stevenson, $n_1 = r_i$; $n_2$ so that distortion at $r_o$",
                   r"equals the peak between the nulls (Löfgren's "
                   r"$1-(n_1+n_2)/r+n_1n_2/r^2$)"),
+    "stevenson-perfect": (r"Stevenson, exact: $n_1 = r_i$; $n_2$ so that "
+                          r"$\tan e(r)\,/\,r$ at $r_o$ is equal",
+                          r"and opposite to its peak between the nulls, "
+                          "solved for this $D$ (Dennes' “Perfect”)"),
     "uni-din": (r"UNI-DIN (Brakemeier), fixed published values",),
     "uni-din-alt": (r"UNI-DIN alt., fixed published values",),
     "custom": (r"custom, as entered with --nulls",),
@@ -2137,6 +2188,8 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
         close = (abs(gp.overhang - ga.overhang) < 0.2
                  and abs(gp.offset_deg - ga.offset_deg) < 0.2)
         ok = ok and ripple and better and close
+    checks.append(("lofgren-a-perfect: equal ripple, lower peak, within "
+                   "0.2 mm / 0.2° of closed form (P2S 200/222/300)", ok))
     # Stevenson (Wireless World, June 1966), Table 2: zero-error radius x0'
     # for designs 1A-1C and 2, given x0 and x2 in inches.
     ok = all(abs(nulls_stevenson(x0 * MM_PER_INCH, x2 * MM_PER_INCH)[1]
@@ -2144,8 +2197,26 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
              for x0, x2, want in ((2.500, 5.719, 4.684), (2.375, 5.719, 4.606),
                                   (2.250, 5.719, 4.522), (2.125, 3.281, 3.001)))
     checks.append(("Stevenson (1966) Table 2, designs 1A, 1B, 1C and 2", ok))
-    checks.append(("lofgren-a-perfect: equal ripple, lower peak, within "
-                   "0.2 mm / 0.2° of closed form (P2S 200/222/300)", ok))
+    # Dennes (24 June 2026), worked examples S1-19 to S1-27 and his
+    # workbook: L = 250 mm, IEC radii. He fixes L; this program fixes P2S,
+    # so each case is run at his mounting distance M and must give back his
+    # null radii and L = 250 mm.
+    dennes = (
+        ("lofgren-a", 233.498177251881, 65.9980463741756, 120.891475708456),
+        ("lofgren-a-perfect", 233.484270295023, 65.9789310351004,
+         121.0249302243590),
+        ("lofgren-c", 233.202012025967, 70.0616260332851, 115.852600725886),
+        ("lofgren-c-perfect", 233.190866294669, 70.0254282336725,
+         115.9867219896020),
+        ("stevenson", 235.407249300605, 60.325, 117.421085399470),
+        ("stevenson-perfect", 235.384194063099, 60.325, 117.6010142605120),
+    )
+    for name, m, w1, w2 in dennes:
+        al = solve_nulls(name, r1, r2, p2s=m)
+        geo = solve_arm(m, al.n1, al.n2)
+        checks.append((f"Dennes (2026) L = 250 example: {name}",
+                       abs(al.n1 - w1) < 1e-5 and abs(al.n2 - w2) < 1e-5
+                       and abs(geo.effective_length - 250.0) < 1e-5))
     return checks
 
 
