@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.1] - 2026-12-17
+
+### Added
+- 2 self-test checks against Baerwald's original 1941 paper, supplied by cport101: his Eq. 16e equals the script's Löfgren A null points, and his worked examples come back (8 in arm, Fig. 9 curve VI: sin(offset) = 3/7, x0 = 3/8, peak weighted error 0.0343 rad; 12 in arm at 78 rpm: offset 19°, overhang 0.532 in). 55 checks in total.
+
+### Changed
+- README Sources: Baerwald (1941) is now cited from the paper itself, read in full, instead of through Jovanovic. No differences were found between his formulas and the script's. The README notes one apparent misprint in his paper (overhang 1.023 in for the 33⅓ rpm design, where his Eq. 16b gives 1.122 in), which the script doesn't use.
+
 ## [1.10.0] - 2026-12-17
 
 ### Added

@@ -60,7 +60,7 @@ Distortion scales with recorded velocity, so loud passages can reach several tim
 
 ### What Löfgren C is
 
-In 1938 Erik Löfgren described two ways to judge an alignment. One minimises the largest distortion anywhere on the record. This became **Löfgren A** (Baerwald published the null-point formula in 1941). The other minimises the distortion averaged over the whole side (a least-mean-squares fit). When both overhang and offset angle are free to choose, Graeme Dennes named this **Löfgren C**.
+In 1938 Erik Löfgren described two ways to judge an alignment. One minimises the largest distortion anywhere on the record. This became **Löfgren A**. Baerwald (1941), who mentions only the least-squares criterion from Löfgren's paper, set up the minimax rule as a Tchebychev approximation and published the closed-form null-point formula that protractors use. The other minimises the distortion averaged over the whole side (a least-mean-squares fit). When both overhang and offset angle are free to choose, Graeme Dennes named this **Löfgren C**.
 
 Löfgren never solved Löfgren C exactly. The null points of 70.29 / 116.60 mm used by most "Löfgren B" protractors come from an approximation. In 2022, Vladan M. Jovanovic published the closed-form solution in the *Journal of the Audio Engineering Society* ([New Analytical Results for Löfgren C Tonearm Alignment](https://doi.org/10.17743/jaes.2021.0061), vol. 70, no. 3, pp. 199–207). It shows that:
 
@@ -638,7 +638,7 @@ f(r) = 1 − (n1 + n2)/r + n1·n2/r²
 
 For every alignment except Löfgren C, the null points depend only on the groove radii and the alignment criterion, not on arm length.
 
-- **Löfgren A:**  `n1,2 = 2·Ri·Ro / ((Ro + Ri) ± (Ro − Ri)/√2)` (Baerwald 1941; Jovanovic 2022, Eq. 15). The script's arm geometry for these null points equals Löfgren's own offset and overhang formulas (Jovanovic Eqs. 13–14) exactly.
+- **Löfgren A:**  `n1,2 = 2·Ri·Ro / ((Ro + Ri) ± (Ro − Ri)/√2)` (Baerwald 1941, Eq. 16e; Jovanovic 2022, Eq. 15). The script's arm geometry for these null points equals Löfgren's own offset and overhang formulas (Jovanovic Eqs. 13–14, which are Baerwald's Eqs. 16a and 16b in exact form) exactly.
 - **Löfgren A, exact (`lofgren-a-perfect`):**  the same equal-peak rule for the exact weighted error `wte(r) = tan(δ(r)) / r` (Jovanovic Eq. 10), solved by Newton's method from the closed form: `wte(Ri) = −wte(Rm) = wte(Ro)`, where `Rm` is the extreme between the nulls
 - **"Löfgren B" (approximate Löfgren C):**  keep `S = n1 + n2` from Löfgren A, then choose `P = n1·n2` to minimise `∫ f(r)² dr` over `[Ri, Ro]`, which gives `P = (S·I₃ − I₂)/I₄`, where `Iₖ = ∫ r⁻ᵏ dr`. This is identical to Jovanovic's Eq. 26.
 - **Löfgren C (Jovanovic 2022, Eqs. 27–31; Dennes' "Löfgren C"):**  for effective length L, with `Q = R1² + R1R2 + R2²` and `K = 2Q·ln(R2/R1) − 3(R2² − R1²)`:
@@ -678,7 +678,7 @@ Every formula in the script was checked against the sources below. "Read" means 
 **Primary papers**
 
 1. E. Löfgren, "Über die nichtlineare Verzerrung bei der Wiedergabe von Schallplatten infolge Winkelabweichung der Abtastnadel", *Akustische Zeitschrift*, vol. 3, pp. 350–362 (November 1938). English translation by K. Rampelmann, "On the Non-Linear Distortion in the Reproduction of Phonograph Records Caused by Angular Deviation of the Pickup Needle" (2008). Read in translation; the equations didn't survive text extraction, so the criteria were checked from the text and the formulas via Jovanovic (2022). Origin of the minimax (Löfgren A) and least-mean-squares (Löfgren B/C) criteria and of the weighted tracking error.
-2. H. G. Baerwald, "Analytic Treatment of Tracking Error and Notes on Optimal Pick-Up Design", *J. Soc. Motion Picture Eng.*, vol. 37, no. 12, pp. 591–622 (December 1941), [doi:10.5594/J09947](https://doi.org/10.5594/J09947). Not open access, so not read; its null-point formula is taken as reproduced in Jovanovic (2022), Eq. 15.
+2. H. G. Baerwald, "Analytic Treatment of Tracking Error and Notes on Optimal Pick-Up Design", *J. Soc. Motion Picture Eng.*, vol. 37, no. 12, pp. 591–622 (December 1941), [doi:10.5594/J09947](https://doi.org/10.5594/J09947). Read in full, from a scan supplied by cport101. Baerwald weights the tracking error by the inverse of the groove radius (his Eq. 11), uses Löfgren's small-angle approximation (Eq. 10), and chooses Tchebychev's minimax criterion, equal and alternating peaks at the inner groove, between the nulls and at the outer groove, which he prefers to "the minimal mean square suggested by Löfgren". His Eq. 13 is the script's exact tracking-error formula (his `d` is the underhang, so P2S = L + d). His Eq. 16e gives the null radii, 16a the offset and 16b the overhang. The script's formula is 16e rearranged. `--self-test` checks 16e and reproduces his worked examples: for an 8 in arm and grooves from 2 to 6 in (Fig. 9, curve VI), sin(offset) = 3/7, inner-null ratio x0 = 3/8 and peak weighted error 0.0343 rad; for a 12 in arm at 78 rpm (grooves 2 to 8 in, p. 620), offset 19° and overhang 0.532 in. His 33⅓ rpm figure for the same arm (grooves 3.5 to 8 in) prints the overhang as 1.023 in, but Eq. 16b gives 1.122 in (the approximate form gives 1.070 in), and the 26° offset he prints for it is correct. So 1.023 looks like a misprint. It doesn't affect the script, which takes only the null-point formula from him.
 3. J. K. Stevenson, "Pickup Arm Design", *Wireless World*, part 1 May 1966, pp. 214–218, and part 2 June 1966, p. 314 onwards ([May issue](https://www.worldradiohistory.com/UK/Wireless-World/60s/Wireless-World-1966-05.pdf), [June issue](https://worldradiohistory.com/UK/Wireless-World/60s/Wireless-World-1966-06.pdf)). Read in full. Stevenson weights the error by 1/x as Löfgren does (citing Baerwald), puts the inner zero at a chosen radius x0 and makes the distortion at the outer groove x2 equal the peak between the zeros. His Eq. 6 gives the outer zero as x0·x2 / (0.8284·x0 + 0.1716·x2). The script reproduces every design in his Table 2.
 4. V. M. Jovanovic, "New Analytical Results for Löfgren C Tonearm Alignment", *J. Audio Eng. Soc.*, vol. 70, no. 3, pp. 199–207 (March 2022), [doi:10.17743/jaes.2021.0061](https://doi.org/10.17743/jaes.2021.0061). Read in full. Source of Eqs. 1, 10–15 and 26–31 and of Tables 1–3, all of which `--self-test` checks.
 
@@ -705,7 +705,8 @@ Every formula in the script was checked against the sources below. "Read" means 
 | Item | Result |
 |---|---|
 | Tracking error, effective length, overhang, offset (law of cosines) | Matches Jovanovic Eq. 1 exactly |
-| Löfgren A null points | Match Baerwald's formula (Jovanovic Eq. 15) exactly |
+| Löfgren A null points | Match Baerwald's own Eq. 16e (1941) and Jovanovic Eq. 15 exactly. Baerwald's worked examples are reproduced |
+| Baerwald (1941) printed values | One apparent misprint: overhang 1.023 in for his 12 in arm at 33⅓ rpm, where his Eq. 16b gives 1.122 in. Nothing in the script depends on it |
 | Löfgren A offset and overhang for a given L | Match Löfgren's formulas (Jovanovic Eqs. 13–14) exactly |
 | "Löfgren B" null points | Match Jovanovic Eq. 26 exactly (it is an approximate Löfgren C, as the script already said) |
 | Löfgren C, "Exact" and "Perfect" | Match Jovanovic Eqs. 27–31 and Tables 1 and 3 |

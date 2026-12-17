@@ -229,7 +229,7 @@ Examples
 
 from __future__ import annotations
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 import argparse
 import json
@@ -373,6 +373,8 @@ def nulls_lofgren_a(ri: float, ro: float) -> Tuple[float, float]:
     Equal peak distortion at the inner groove, the outer groove and the
     maximum between the nulls. Closed form:
         n1,2 = 2*ri*ro / ((ro + ri) +/- (ro - ri)/sqrt(2))
+    This is Baerwald's Eq. 16e (J. SMPE, December 1941, p. 609), written
+    there as 2*r2*r1 / ((1 -/+ 1/sqrt(2))*r2 + (1 +/- 1/sqrt(2))*r1).
 
     Args:
         ri: inner groove radius, mm.
@@ -2139,8 +2141,11 @@ def print_manual_check(manual: dict, al: Alignment, geo: ArmGeometry) -> None:
 def _source_self_checks() -> List[Tuple[str, bool]]:
     """Formulas checked against the primary sources (see README "Sources").
 
-    * Jovanovic (2022) Eq. 15 (Baerwald's null radii) equals
+    * Jovanovic (2022) Eq. 15 and Baerwald's own Eq. 16e (1941) equal
       nulls_lofgren_a().
+    * Baerwald's two worked examples (1941, pp. 615-616 and 620) come back
+      from solve_arm(): offset, overhang, inner-null radius x0 and peak
+      weighted error.
     * Jovanovic Eqs. 13-14 (Löfgren's minimax offset and overhang as
       functions of L) equal solve_arm() on the Löfgren A null points.
     * Jovanovic Eq. 26 (approximate Löfgren C) equals nulls_lofgren_b().
@@ -2157,6 +2162,40 @@ def _source_self_checks() -> List[Tuple[str, bool]]:
     a1, a2 = nulls_lofgren_a(r1, r2)
     checks.append(("Jovanovic Eq. 15 (Baerwald) = nulls_lofgren_a",
                    abs(e15[0] - a1) < 1e-9 and abs(e15[1] - a2) < 1e-9))
+    # Baerwald (1941) Eq. 16e, in his own form.
+    e16 = (2 * r2 * r1 / ((1 + k) * r2 + (1 - k) * r1),
+           2 * r2 * r1 / ((1 - k) * r2 + (1 + k) * r1))
+    checks.append(("Baerwald (1941) Eq. 16e = nulls_lofgren_a",
+                   abs(e16[0] - a1) < 1e-9 and abs(e16[1] - a2) < 1e-9))
+    # Baerwald's examples, in inches. Fig. 9, curve VI (8 in arm, grooves
+    # 2-6 in): sin(offset) = 3/7, x0 = 3/8, peak weighted error 0.0343 rad.
+    # p. 620 (12 in arm, 78 rpm, grooves 2-8 in): offset 19 deg, overhang
+    # 0.532 in. His weighted error is (r_m / r) * error, r_m = sqrt(r1 r2),
+    # in Löfgren's approximation: r_m * f(r) / (2 L cos(offset)).
+    ok = True
+    for L, g1, g2, want in ((8.0, 2.0, 6.0, "fig9"), (12.0, 2.0, 8.0, "p620")):
+        b1, b2 = nulls_lofgren_a(g1, g2)
+        lo, hi = 1.0, L
+        for _ in range(200):  # bisection on P2S for effective length L
+            mid = 0.5 * (lo + hi)
+            if solve_arm(mid, b1, b2).effective_length < L:
+                lo = mid
+            else:
+                hi = mid
+        geo = solve_arm(0.5 * (lo + hi), b1, b2)
+        if want == "fig9":
+            rr = np.linspace(g1, g2, 20001)
+            peak = (math.sqrt(g1 * g2) / (2 * L * math.cos(geo.offset))
+                    * np.max(np.abs(distortion_shape(rr, b1, b2))))
+            x0 = b1 * b2 / (L * L * math.sin(geo.offset))
+            ok = ok and (abs(math.sin(geo.offset) - 3 / 7) < 1e-9
+                         and abs(x0 - 3 / 8) < 1e-9
+                         and abs(peak - 0.0343) < 0.0001)
+        else:
+            ok = ok and (abs(geo.offset_deg - 19.0) < 0.05
+                         and abs(geo.overhang - 0.532) < 0.0005)
+    checks.append(("Baerwald (1941) worked examples: Fig. 9 curve VI and "
+                   "the 78 rpm design on p. 620", ok))
     q6 = r1 * r1 + 6 * r1 * r2 + r2 * r2
     ok = True
     for L in (220.0, 240.0, 260.0, 280.0, 300.0):
